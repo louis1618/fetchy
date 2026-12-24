@@ -58,193 +58,33 @@ class MediaCover extends StatelessWidget {
 }
 
 class PlatformMark extends StatelessWidget {
-  const PlatformMark(this.platform, {super.key, this.size = 38});
+  const PlatformMark(this.platform, {super.key, this.size = 24});
+
   final String platform;
   final double size;
+
   @override
   Widget build(BuildContext context) {
-    final p = platform.toLowerCase();
-    return SizedBox.square(
-      dimension: size,
-      child: CustomPaint(painter: _PlatformPainter(p)),
+    final key = platformName(platform).toLowerCase();
+    final scheme = Theme.of(context).colorScheme;
+    final color = switch (key) {
+      'youtube' => const Color(0xffff0033),
+      'instagram' => const Color(0xffe03e87),
+      'pinterest' => const Color(0xffe60023),
+      'reddit' => const Color(0xffff4500),
+      'facebook' => const Color(0xff1877f2),
+      'x' || 'tiktok' => scheme.onSurface,
+      _ => null,
+    };
+    if (color == null) return Icon(Icons.language_rounded, size: size);
+    return Image.asset(
+      'assets/platform/$key.png',
+      width: size,
+      height: size,
+      color: color,
+      excludeFromSemantics: true,
     );
   }
-}
-
-class _PlatformPainter extends CustomPainter {
-  _PlatformPainter(this.platform);
-  final String platform;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final r = size.width;
-    final rect = Rect.fromLTWH(0, 0, r, r);
-    final p = Paint();
-    switch (platform) {
-      case 'youtube':
-        p.color = const Color(0xffff0033);
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(0, r * .16, r, r * .68),
-            Radius.circular(r * .2),
-          ),
-          p,
-        );
-        p.color = Colors.white;
-        canvas.drawPath(
-          Path()
-            ..moveTo(r * .42, r * .32)
-            ..lineTo(r * .42, r * .68)
-            ..lineTo(r * .72, r * .5)
-            ..close(),
-          p,
-        );
-      case 'instagram':
-        p.shader = const LinearGradient(
-          colors: [Color(0xffffc65c), Color(0xfff1288a), Color(0xff8c36ed)],
-          begin: Alignment.bottomLeft,
-          end: Alignment.topRight,
-        ).createShader(rect);
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(rect, Radius.circular(r * .25)),
-          p,
-        );
-        p
-          ..shader = null
-          ..color = Colors.white
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = r * .07;
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            rect.deflate(r * .2),
-            Radius.circular(r * .18),
-          ),
-          p,
-        );
-        canvas.drawCircle(Offset(r * .5, r * .5), r * .145, p);
-        p.style = PaintingStyle.fill;
-        canvas.drawCircle(Offset(r * .7, r * .3), r * .045, p);
-      case 'tiktok':
-        p.color = Colors.black;
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(rect, Radius.circular(r * .23)),
-          p,
-        );
-        void note(Color color, double dx) {
-          p
-            ..color = color
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = r * .1
-            ..strokeCap = StrokeCap.round;
-          canvas.drawPath(
-            Path()
-              ..moveTo(r * .57 + dx, r * .22)
-              ..lineTo(r * .57 + dx, r * .62)
-              ..cubicTo(
-                r * .56 + dx,
-                r * .9,
-                r * .22 + dx,
-                r * .83,
-                r * .3 + dx,
-                r * .62,
-              )
-              ..quadraticBezierTo(r * .35 + dx, r * .56, r * .43 + dx, r * .59),
-            p,
-          );
-          canvas.drawPath(
-            Path()
-              ..moveTo(r * .57 + dx, r * .25)
-              ..quadraticBezierTo(r * .65 + dx, r * .43, r * .77 + dx, r * .4),
-            p,
-          );
-        }
-        note(const Color(0xff25f4ee), -r * .025);
-        note(const Color(0xfffe2c55), r * .025);
-        note(Colors.white, 0);
-      case 'x':
-        p.color = Colors.black;
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(rect, Radius.circular(r * .23)),
-          p,
-        );
-        p
-          ..color = Colors.white
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = r * .065;
-        canvas.drawPath(
-          Path()
-            ..moveTo(r * .24, r * .2)
-            ..lineTo(r * .76, r * .8)
-            ..lineTo(r * .65, r * .8)
-            ..lineTo(r * .15, r * .2)
-            ..close(),
-          p,
-        );
-        canvas.drawLine(Offset(r * .76, r * .2), Offset(r * .24, r * .8), p);
-      case 'reddit':
-        p
-          ..shader = null
-          ..color = const Color(0xffff4500)
-          ..style = PaintingStyle.fill;
-        canvas.drawCircle(Offset(r / 2, r / 2), r / 2, p);
-        p.color = Colors.white;
-        canvas.drawOval(Rect.fromLTWH(r * .2, r * .37, r * .6, r * .38), p);
-        canvas.drawCircle(Offset(r * .2, r * .46), r * .09, p);
-        canvas.drawCircle(Offset(r * .8, r * .46), r * .09, p);
-        p
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = r * .045;
-        canvas.drawPath(
-          Path()
-            ..moveTo(r * .52, r * .37)
-            ..lineTo(r * .58, r * .2)
-            ..lineTo(r * .75, r * .24),
-          p,
-        );
-        p.style = PaintingStyle.fill;
-        canvas.drawCircle(Offset(r * .78, r * .24), r * .055, p);
-        p.color = const Color(0xffff4500);
-        canvas.drawCircle(Offset(r * .38, r * .52), r * .055, p);
-        canvas.drawCircle(Offset(r * .62, r * .52), r * .055, p);
-        p
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = r * .035;
-        canvas.drawArc(
-          Rect.fromLTWH(r * .37, r * .53, r * .26, r * .13),
-          0,
-          math.pi,
-          false,
-          p,
-        );
-      default:
-        final colors = {
-          'reddit': const Color(0xffff4500),
-          'pinterest': const Color(0xffe60023),
-          'facebook': const Color(0xff0866ff),
-        };
-        p
-          ..shader = null
-          ..color = colors[platform] ?? const Color(0xff818894)
-          ..style = PaintingStyle.fill;
-        canvas.drawCircle(Offset(r / 2, r / 2), r / 2, p);
-        final text = TextPainter(
-          text: TextSpan(
-            text:
-                {'reddit': 'r', 'pinterest': 'P', 'facebook': 'f'}[platform] ??
-                '•••',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: r * .72,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        text.paint(canvas, Offset((r - text.width) / 2, (r - text.height) / 2));
-    }
-  }
-
-  @override
-  bool shouldRepaint(_PlatformPainter old) => old.platform != platform;
 }
 
 class FetchyLogo extends StatelessWidget {

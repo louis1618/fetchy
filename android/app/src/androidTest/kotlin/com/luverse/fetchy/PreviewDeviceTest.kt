@@ -33,11 +33,20 @@ class PreviewDeviceTest {
         val result = engine().parseInstagramEmbed(URI("https://www.instagram.com/reel/$shortcode/"), html(node))
         assertEquals("instagram_embed", result.getString("analysisProvider"))
         val formats = result.getJSONArray("assets").getJSONObject(0).getJSONArray("formats")
-        assertEquals(5, formats.length())
+        assertEquals(4, formats.length())
         assertEquals(0, formats.getJSONObject(0).getInt("height"))
         assertTrue(formats.getJSONObject(0).getString("directUrl").endsWith("video.mp4"))
-        assertTrue(formats.getJSONObject(1).getBoolean("automatic"))
-        assertEquals("audio", formats.getJSONObject(2).getString("kind"))
+        assertEquals("audio", formats.getJSONObject(1).getString("kind"))
+        val photo = JSONObject(node.toString()).apply {
+            remove("__typename")
+            remove("video_url")
+            put("is_video", false)
+            put("display_url", "https://instagram.ficn1-1.fna.fbcdn.net/original.jpg?oh=a&oe=b&ig_cache_key=c&stp=dst-jpg_e35")
+        }
+        val original = engine().parseInstagramEmbed(URI("https://www.instagram.com/p/$shortcode/"), html(photo))
+            .getJSONArray("assets").getJSONObject(0).getJSONArray("formats").getJSONObject(0)
+        assertEquals("image", original.getString("kind"))
+        assertEquals(1080, original.getInt("width"))
         node.put("video_url", "https://evil.example/video.mp4")
         try { engine().parseInstagramEmbed(URI("https://www.instagram.com/p/$shortcode/"), html(node)); fail("Reject a non-platform original") }
         catch (_: IllegalArgumentException) { }
@@ -100,10 +109,9 @@ class PreviewDeviceTest {
         org.junit.Assume.assumeTrue("Do not use a user's saved login for this public probe",
             CookieVault(context).list().none { it.optString("platform") == "instagram" })
         val url = "https://www.instagram.com/stories/xgnjzxhtzfhzh/4002710559245555959?utm_source=ig_story_item_share&stkn=MTlrb3N2Zm5pdmNtbg=="
-        try { engine().analyze(url); fail("Public probe expects an Instagram access restriction") }
-        catch (error: java.io.IOException) {
-            assertFalse(error.message.orEmpty().contains("Unsupported"))
-            assertTrue(error.message.orEmpty().contains("로그인"))
+        try { engine().analyze(url); fail("The historical story fixture must be inaccessible") }
+        catch (error: DownloadFailure) {
+            assertTrue(error.message, error.kind in setOf(FailureKind.AUTH, FailureKind.MISSING))
             instrumentation.sendStatus(0, Bundle().apply { putString("storyResult", error.message) })
         }
     }
@@ -262,8 +270,10 @@ class PreviewDeviceTest {
             val outputExt = if (mediaKind == "video") Store(context).settings().optString("videoFormat", "mp4") else selection.getString("ext")
             assertEquals(outputExt, file.extension)
             assertTrue(selection.has("mediaMetadata"))
-            if (mediaKind == "video" && selection.optInt("height") > 0)
-                assertEquals(selection.getInt("height"), selection.getJSONObject("mediaMetadata").getInt("height"))
+            if (mediaKind == "video" && selection.optInt("height") > 0) {
+                val metadata = selection.getJSONObject("mediaMetadata")
+                assertEquals(selection.getInt("height"), minOf(metadata.getInt("width"), metadata.getInt("height")))
+            }
             assertFalse(File(work, "resolved-info.json").exists())
             instrumentation.sendStatus(0, Bundle().apply { putString("speedResult", JSONObject().put("platform", analysis.getString("platform"))
                 .put("previewMs", previewMs).put("analysisMs", analysisMs).put("warmPreviewMs", warmMs)

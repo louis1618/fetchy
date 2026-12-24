@@ -273,8 +273,9 @@ class FeatureUpgradeDeviceTest {
         val preview = engine.preview(url); val previewMs = android.os.SystemClock.elapsedRealtime() - started
         val analysis = engine.analyze(url); val analysisMs = android.os.SystemClock.elapsedRealtime() - started - previewMs
         val asset = analysis.getJSONArray("assets").getJSONObject(0)
-        val formats = asset.getJSONArray("formats")
-        val automatic = (0 until formats.length()).map { formats.getJSONObject(it) }.first { it.optBoolean("automatic") }
+        // Exercise queued jobs created by the older embed-first release.
+        val automatic = JSONObject().put("id", "automatic").put("kind", "video")
+            .put("ext", "mp4").put("automatic", true)
         val folder = storage.createFolder("automatic-quality-${UUID.randomUUID()}")
         try {
             assertNotNull(preview)

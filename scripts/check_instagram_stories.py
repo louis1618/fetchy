@@ -23,8 +23,17 @@ items = [
 ]
 # Mock only remote responses; loading and extraction use the actual shipped CLI.
 BaseStoryIE._can_impersonate = False
-BaseStoryIE._download_webpage = lambda *a, **k: '{"user":{"pk":"42","username":"fixture"}}'
-BaseStoryIE._download_json = lambda *a, **k: {'reels': {'42': {'user': {'pk': '42', 'username': 'fixture'}, 'items': items}}}
+def webpage(self, url, *args, **kwargs):
+    assert '/highlights/' not in url, 'A highlight is queried directly by ID'
+    return '{"user":{"pk":"99","username":"viewer"},"story":{"user":{"pk":"42","username":"fixture"}}}'
+
+def api(self, url, *args, query, **kwargs):
+    reel_id = query['reel_ids']
+    assert reel_id in ('42', 'highlight:123')
+    return {'status': 'ok', 'reels': {reel_id: {'user': {'pk': '42', 'username': 'fixture'}, 'items': items}}}
+
+BaseStoryIE._download_webpage = webpage
+BaseStoryIE._download_json = api
 
 with tempfile.TemporaryDirectory() as directory:
     plugin = Path(directory) / 'instagram/yt_dlp_plugins/extractor/fetchy_story.py'
@@ -50,7 +59,15 @@ with tempfile.TemporaryDirectory() as directory:
         assert len(photo['formats']) == 1 and photo['formats'][0]['url'].endswith('/1080.jpg')
         assert video['id'] == _pk_to_id(video_pk) and not video.get('fetchy_story_image')
         assert all(f['url'].endswith('.mp4') for f in video['formats'])
+        try:
+            extractor.extract('https://www.instagram.com/stories/fixture/999/')
+        except yt_dlp.utils.ExtractorError as error:
+            assert 'expired' in str(error)
+        else:
+            raise AssertionError('An expired ID must not return another story')
         downloader.params['noplaylist'] = False
         playlist = extractor.extract('https://www.instagram.com/stories/fixture/')
         assert len(playlist['entries']) == 2
-        print(json.dumps({'cli': 'photo override loaded', 'photo': 'largest original', 'video': 'poster excluded', 'single': 'exact ID', 'account': 'both media retained'}))
+        highlight = extractor.extract('https://www.instagram.com/stories/highlights/123/')
+        assert [entry['id'] for entry in highlight['entries']] == [photo['id'], video['id']]
+        print(json.dumps({'cli': 'photo override loaded', 'photo': 'largest original', 'video': 'poster excluded', 'single': 'exact ID', 'account': 'both media retained', 'highlight': 'direct ID lookup', 'expired': 'no substitution'}))

@@ -17,6 +17,7 @@ open class MainActivity : FlutterActivity() {
     private lateinit var runtime: FetchyRuntime
     private var events: EventChannel.EventSink? = null
     private var pendingPicker: MethodChannel.Result? = null
+    private var browserLogin: MethodChannel.Result? = null
     private var cookiePlatform: String? = null
     private var pickerMigrate = false
     private var analysisId: String? = null
@@ -25,6 +26,9 @@ open class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         runtime = FetchyRuntime.get(this)
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "com.luverse.fetchy/browser", BrowserViewFactory(flutterEngine.dartExecutor.binaryMessenger)
+        )
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.luverse.fetchy/events").setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, sink: EventChannel.EventSink) { events = sink; runtime.addListener(listener) }
             override fun onCancel(arguments: Any?) { runtime.removeListener(listener); events = null }
@@ -82,9 +86,22 @@ open class MainActivity : FlutterActivity() {
                 pendingPicker = result; cookiePlatform = args.getString("platform")
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 302); return
             }
+            "browserCookiesClear" -> {
+                val manager = android.webkit.CookieManager.getInstance()
+                manager.removeAllCookies { manager.flush(); result.success(null) }
+                return
+            }
             "cookiesLogin" -> {
-                startActivity(Intent(this, WebLoginActivity::class.java).putExtra("platform", args.getString("platform")))
-                result.success(null); return
+                val login = Intent(this, WebLoginActivity::class.java).putExtra("platform", args.getString("platform"))
+                if (args.optBoolean("returnResult")) {
+                    if (browserLogin != null) { result.error("busy", "로그인 화면이 열려 있습니다.", null); return }
+                    browserLogin = result
+                    startActivityForResult(login, 304)
+                } else {
+                    startActivity(login)
+                    result.success(null)
+                }
+                return
             }
         }
         val startedAt = android.os.SystemClock.elapsedRealtime()
@@ -106,6 +123,7 @@ open class MainActivity : FlutterActivity() {
                     }
                     "preview" -> runtime.engine.preview(args.getString("url"), requestId!!)?.toMap()
                     "analyze" -> runtime.engine.analyze(args.getString("url"), requestId!!, args.optBoolean("fullFormats")).also { analysis ->
+                        if (!args.optBoolean("remember", true)) return@also
                         val source = analysis.getString("sourceUrl")
                         val recent = JSONObject().put("id", source).put("sourceUrl", source).put("title", analysis.optString("title"))
                             .put("platform", analysis.optString("platform")).put("analyzedAt", System.currentTimeMillis())
@@ -133,6 +151,12 @@ open class MainActivity : FlutterActivity() {
                     "fileDelete" -> { runtime.storage.deleteFile(args.getString("id")); null }
                     "fileRename" -> { runtime.storage.renameFile(args.getString("id"), args.getString("name")); null }
                     "fileMove" -> { runtime.storage.moveFile(args.getString("id"), args.optString("folderId").takeIf { it.isNotBlank() }); null }
+                    "networkModeSet" -> {
+                        val mode = args.getString("mode")
+                        require(mode in setOf("wifi", "noCellular", "all"))
+                        runtime.store.settingsPatch(JSONObject().put("wifiOnly", mode == "wifi").put("mobileData", mode == "all"))
+                        null
+                    }
                     "settingsSet" -> { validateSetting(args.getString("key"), args.get("value")); runtime.store.setting(args.getString("key"), args.get("value")); null }
                     "cookiesDelete" -> { runtime.cookies.delete(args.getString("platform")); null }
                     "cleanup" -> { runtime.cleanup(); null }
@@ -141,7 +165,7 @@ open class MainActivity : FlutterActivity() {
                 if (call.method != "preview") runtime.emit()
                 runOnUiThread {
                     try {
-                        if (call.method in setOf("enqueue", "command", "settingsSet", "migrationRetry") && runtime.hasPending()) {
+                        if (call.method in setOf("enqueue", "command", "settingsSet", "networkModeSet", "migrationRetry") && runtime.hasPending()) {
                             FetchyRuntime.schedule(this)
                             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 303)
                         }
@@ -185,6 +209,12 @@ open class MainActivity : FlutterActivity() {
     @Deprecated("Android activity result bridge")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 304) {
+            val pending = browserLogin
+            browserLogin = null
+            pending?.success(resultCode == Activity.RESULT_OK)
+            return
+        }
         if (requestCode !in listOf(301, 302)) return
         val result = pendingPicker ?: return
         pendingPicker = null

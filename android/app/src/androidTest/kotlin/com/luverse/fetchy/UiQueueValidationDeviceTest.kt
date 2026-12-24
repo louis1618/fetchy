@@ -44,11 +44,16 @@ class UiQueueValidationDeviceTest {
         val saved = store.get("files", job.getString("id"))!!
         assertTrue(saved.getLong("size") > 1000)
         assertTrue(saved.getString("mime").startsWith("$kind/"))
+        val width = saved.optInt("width")
+        val height = saved.optInt("height")
+        InstrumentationRegistry.getArguments().getString("minResolution")?.toInt()?.let {
+            assertTrue("Saved media is ${width}x$height", minOf(width, height) >= it)
+        }
         InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
             putString("uiQueueResult", JSONObject().put("jobCount", jobs.size)
                 .put("kind", kind).put("state", job.getString("state"))
                 .put("ext", saved.getString("name").substringAfterLast('.')).put("mime", saved.getString("mime"))
-                .put("bytes", saved.getLong("size")).toString())
+                .put("bytes", saved.getLong("size")).put("width", width).put("height", height).toString())
         })
     }
 

@@ -1,20 +1,32 @@
 import 'package:flutter/material.dart';
 
-const fetchyBlue = Color(0xff0a6bff);
+const fetchyBlue = Color(0xff2454d5);
 ThemeData fetchyTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
-  final surface = dark ? const Color(0xff17191e) : const Color(0xfffafafb);
+  final surface = dark ? const Color(0xff15171a) : const Color(0xfffaf9f6);
   final scheme =
       ColorScheme.fromSeed(
         seedColor: fetchyBlue,
         brightness: brightness,
       ).copyWith(
-        primary: fetchyBlue,
+        primary: dark ? const Color(0xffa9bdff) : fetchyBlue,
+        primaryContainer: dark
+            ? const Color(0xff263863)
+            : const Color(0xffe8edff),
+        onPrimaryContainer: dark
+            ? const Color(0xffdbe4ff)
+            : const Color(0xff173a9e),
+        onSurfaceVariant: dark
+            ? const Color(0xffb5b9c2)
+            : const Color(0xff565b64),
+        outlineVariant: dark
+            ? const Color(0xff30333a)
+            : const Color(0xffe2e0da),
         surface: surface,
         onSurface: dark ? Colors.white : const Color(0xff181b20),
         surfaceContainerLow: dark
             ? const Color(0xff23262d)
-            : const Color(0xfff0f1f4),
+            : const Color(0xffefede8),
         surfaceContainerLowest: dark ? const Color(0xff202229) : Colors.white,
       );
   return ThemeData(
@@ -26,17 +38,17 @@ ThemeData fetchyTheme(Brightness brightness) {
       surfaceTintColor: Colors.transparent,
       centerTitle: false,
       elevation: 0,
+      scrolledUnderElevation: 0,
+      toolbarHeight: 60,
+      titleSpacing: 20,
       titleTextStyle: TextStyle(
         color: scheme.onSurface,
         fontSize: 26,
-        fontWeight: FontWeight.w800,
+        fontWeight: FontWeight.w700,
         letterSpacing: -.6,
       ),
     ),
-    dividerTheme: DividerThemeData(
-      color: scheme.onSurface.withValues(alpha: .06),
-      space: 1,
-    ),
+    dividerTheme: DividerThemeData(color: scheme.outlineVariant, space: 1),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: scheme.surfaceContainerLow,
@@ -74,8 +86,8 @@ ThemeData fetchyTheme(Brightness brightness) {
             ? const Color(0xffe9edf5)
             : const Color(0xff191e23),
         foregroundColor: dark ? const Color(0xff17191e) : Colors.white,
-        minimumSize: const Size.fromHeight(50),
-        shape: const StadiumBorder(),
+        minimumSize: const Size.fromHeight(52),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
       ),
     ),
@@ -90,12 +102,12 @@ ThemeData fetchyTheme(Brightness brightness) {
     navigationBarTheme: NavigationBarThemeData(
       height: 66,
       backgroundColor: scheme.surfaceContainerLowest,
-      indicatorColor: Colors.transparent,
+      indicatorColor: scheme.primaryContainer,
       iconTheme: WidgetStateProperty.resolveWith(
         (states) => IconThemeData(
           color: states.contains(WidgetState.selected)
-              ? fetchyBlue
-              : scheme.onSurface.withValues(alpha: .7),
+              ? scheme.onPrimaryContainer
+              : scheme.onSurfaceVariant,
         ),
       ),
       labelTextStyle: WidgetStateProperty.resolveWith(
@@ -103,8 +115,8 @@ ThemeData fetchyTheme(Brightness brightness) {
           fontSize: 11,
           fontWeight: FontWeight.w600,
           color: states.contains(WidgetState.selected)
-              ? fetchyBlue
-              : scheme.onSurface.withValues(alpha: .7),
+              ? scheme.onPrimaryContainer
+              : scheme.onSurfaceVariant,
         ),
       ),
     ),

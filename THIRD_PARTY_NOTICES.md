@@ -17,3 +17,7 @@ Morit 재사용 범위는 플랫폼·선택·저장소 시그니처입니다. Fe
 ## libwebp 1.6.0 (16KB 페이지 호환 재빌드)
 
 FFmpeg 번들의 libwebp, decoder, demux, mux, sharpyuv를 공식 v1.6.0 소스로 재빌드합니다. [공식 소스](https://github.com/webmproject/libwebp/tree/v1.6.0), [라이선스](licenses/libwebp.txt), [빌드 스크립트](scripts/build_webp.py)를 참조하세요. 기존 SONAME을 유지하고 16KB ELF LOAD 정렬을 적용했습니다. FFmpeg 자체 코드는 변경하지 않습니다.
+
+## 플랫폼 마크
+
+앱에 포함된 플랫폼 마크의 벡터 경로는 [Simple Icons 15.22.0](https://github.com/simple-icons/simple-icons/tree/15.22.0/icons)에서 가져와 PNG로 렌더링했습니다. Simple Icons 데이터는 CC0 1.0으로 제공되며 각 플랫폼의 상표는 해당 권리자에게 귀속됩니다.

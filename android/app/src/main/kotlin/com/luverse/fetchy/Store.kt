@@ -51,6 +51,11 @@ class Store(context: Context) {
     fun setting(key: String, value: Any) = db.runInTransaction {
         put("settings", settings().put(key, value).put("id", "settings"))
     }
+    fun settingsPatch(patch: JSONObject) = db.runInTransaction {
+        val updated = settings()
+        patch.keys().forEach { updated.put(it, patch.get(it)) }
+        put("settings", updated.put("id", "settings"))
+    }
     private fun key(kind: String, id: String) = "${kind.length}:$kind$id"
     private fun defaults() = JSONObject().apply {
         put("quality", 1080); put("audioFormat", "m4a"); put("videoFormat", "mp4")

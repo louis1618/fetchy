@@ -68,8 +68,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert not extractor._extract_video({**pin, 'videos': {'video_list': {}}}).get('fetchy_original_image')
         extractor = downloader.get_info_extractor('Instagram')
         photo = {'pk': '4002710559245555959', 'media_type': 1, 'image_versions2': {'candidates': [
-            {'url': 'https://instagram.fixture.fna.fbcdn.net/original.jpg', 'width': 1080, 'height': 1920}]}}
-        assert extractor._extract_product_media(photo)['fetchy_original_image']
+            {'url': 'https://instagram.fixture.fna.fbcdn.net/small.jpg?stp=c0.0.240.240a_dst-jpg_s150x150'},
+            {'url': 'https://instagram.fixture.fna.fbcdn.net/scaled.jpg?stp=dst-jpg_s1080x1080'},
+            {'url': 'https://instagram.fixture.fna.fbcdn.net/original.jpg?stp=dst-jpg_e35'}]}}
+        original = extractor._extract_product_media(photo)
+        assert original['fetchy_original_image']
+        assert original['formats'][0]['url'].endswith('/original.jpg?stp=dst-jpg_e35')
         assert not extractor._extract_product_media({**photo, 'media_type': 2}).get('fetchy_original_image')
         results['Instagram'] = 'photo original retained; video poster excluded'
     print(json.dumps(results))

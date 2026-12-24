@@ -61,7 +61,7 @@ extension _FetchyScreens on _FetchyAppState {
                         child: SingleChildScrollView(
                           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
                           child: analysis != null
-                              ? selectionBody(context, compact: true)
+                              ? selectionBody(context)
                               : busy || preview != null
                               ? previewBody(context, compact: true)
                               : Column(
@@ -90,17 +90,18 @@ extension _FetchyScreens on _FetchyAppState {
         ),
       );
     }
+    if (browserStart != null) return browserShell(context);
     if (!loading && settings['onboarded'] == false) return welcome(context);
     final current = folders.where((f) => f['id'] == browseFolder).firstOrNull;
     final detail = (analysis != null || preview != null || busy) && tab == 0;
     final nested = tab == 1 && browseFolder.isNotEmpty;
-    final settingsDetail = tab == 2 && settingsFromGear;
+    final settingsDetail = tab == 2 && settingsSection != null;
     final title = detail
         ? ''
         : tab == 1
         ? '${current?['name'] ?? '파일'}'
         : tab == 2
-        ? '설정'
+        ? (addingLogin ? '플랫폼 추가' : _settingsLabels[settingsSection] ?? '설정')
         : showHistory
         ? '다운로드 내역'
         : showRecent
@@ -122,14 +123,25 @@ extension _FetchyScreens on _FetchyAppState {
                   onPressed: navigateBack,
                 )
               : null,
-          title: Text(
-            title,
-            style: TextStyle(
-              fontSize: nested || tab == 2 || showHistory || showRecent
-                  ? 20
-                  : 26,
-            ),
-          ),
+          title: title == 'Fetchy'
+              ? Row(
+                  children: [
+                    const SizedBox.square(
+                      dimension: 27,
+                      child: FittedBox(child: FetchyLogo()),
+                    ),
+                    const SizedBox(width: 8),
+                    const Flexible(child: Text('Fetchy', maxLines: 1)),
+                  ],
+                )
+              : Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: nested || tab == 2 || showHistory || showRecent
+                        ? 20
+                        : 26,
+                  ),
+                ),
           actions: [
             if (detail)
               IconButton(
@@ -144,12 +156,9 @@ extension _FetchyScreens on _FetchyAppState {
               ),
             if (tab == 0 && !detail && !showHistory && !showRecent)
               IconButton(
-                tooltip: '설정',
-                onPressed: () => redraw(() {
-                  tab = 2;
-                  settingsFromGear = true;
-                }),
-                icon: const Icon(Icons.settings_outlined),
+                tooltip: '다운로드 내역',
+                onPressed: () => redraw(() => showHistory = true),
+                icon: const Icon(Icons.downloading_rounded),
               ),
             if (tab == 1) ...[
               IconButton(
@@ -206,22 +215,23 @@ extension _FetchyScreens on _FetchyAppState {
                                       ? selectionBody(context)
                                       : previewBody(context),
                                 if (tab == 0 && !detail) ...homePage(context),
-                                if (tab == 1) ...fileBrowser(context),
-                                if (tab == 2) ...groupedSettings(context),
+                                if (tab == 2) ...settingsPage(),
                               ],
                             ),
                     ),
             ),
           ),
         ),
-        floatingActionButton: tab == 1
+        floatingActionButton: tab == 1 && (nested || fileFilter == 'all')
             ? FloatingActionButton(
                 backgroundColor: Theme.of(context)
                     .colorScheme
                     .surfaceContainerLowest,
                 foregroundColor: Theme.of(context).colorScheme.onSurface,
-                elevation: 3,
-                shape: const CircleBorder(),
+                elevation: 1,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
                 tooltip: '새 폴더',
                 onPressed: () => createFolderSheet(parentId: browseFolder),
                 child: const Icon(Icons.add, size: 30),
@@ -242,7 +252,8 @@ extension _FetchyScreens on _FetchyAppState {
                 selectedIndex: tab,
                 onDestinationSelected: (value) => redraw(() {
                   tab = value;
-                  settingsFromGear = false;
+                  settingsSection = null;
+                  addingLogin = false;
                   showHistory = false;
                   showRecent = false;
                 }),
@@ -284,10 +295,20 @@ extension _FetchyScreens on _FetchyAppState {
               .firstOrNull?['parentId']
               ?.toString() ??
           '';
-      fileSearch = '';
-    } else if (tab == 2 && settingsFromGear) {
-      settingsFromGear = false;
-      tab = 0;
+      if (browseFolder.isEmpty) {
+        fileFilter = folderReturnFilter;
+        fileSearch = folderReturnSearch;
+        fileSearchController.text = fileSearch;
+      } else {
+        fileSearch = '';
+        fileSearchController.clear();
+      }
+    } else if (tab == 2 && settingsSection != null) {
+      if (addingLogin) {
+        addingLogin = false;
+      } else {
+        settingsSection = null;
+      }
     } else {
       showHistory = false;
       showRecent = false;
@@ -310,17 +331,6 @@ extension _FetchyScreens on _FetchyAppState {
                 letterSpacing: -1.5,
               ),
             ),
-            const SizedBox(height: 14),
-            Text(
-              '링크 하나로\n원하는 파일을 저장하세요',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 17,
-                height: 1.5,
-                color: Theme.of(context).colorScheme.onSurface
-                    .withValues(alpha: .6),
-              ),
-            ),
             const Spacer(flex: 3),
             FilledButton(
               onPressed: () =>
@@ -340,7 +350,7 @@ extension _FetchyScreens on _FetchyAppState {
       ),
     ),
   );
-  Widget linkInput() => TextField(
+  Widget linkInput({bool clipboardAction = true}) => TextField(
     controller: url,
     keyboardType: TextInputType.url,
     autocorrect: false,
@@ -351,18 +361,13 @@ extension _FetchyScreens on _FetchyAppState {
     decoration: InputDecoration(
       hintText: '링크를 붙여넣으세요',
       prefixIcon: const Icon(Icons.link),
-      suffixIcon: IconButton(
-        tooltip: '링크 붙여넣기',
-        onPressed: busy
-            ? null
-            : () async {
-                final data = await Clipboard.getData(Clipboard.kTextPlain);
-                if (!mounted || data?.text == null) return;
-                redraw(() => url.text = data!.text!);
-                await analyze();
-              },
-        icon: const Icon(Icons.content_paste_outlined),
-      ),
+      suffixIcon: clipboardAction
+          ? IconButton(
+              tooltip: '링크 붙여넣기',
+              onPressed: busy ? null : pasteAndAnalyze,
+              icon: const Icon(Icons.content_paste_outlined),
+            )
+          : null,
     ),
   );
   List<Widget> homePage(BuildContext context) {
@@ -396,99 +401,126 @@ extension _FetchyScreens on _FetchyAppState {
         ...recent.map(recentTile),
       ];
     }
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return [
-      linkInput(),
-      if (url.text.isNotEmpty || busy)
-        Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: FilledButton(
-            onPressed: busy ? null : analyze,
-            child: Text(busy ? '링크 분석 중…' : '링크 분석'),
-          ),
+      const SizedBox(height: 18),
+      linkInput(clipboardAction: false),
+      const SizedBox(height: 10),
+      FilledButton.icon(
+        onPressed: busy
+            ? null
+            : url.text.trim().isEmpty
+            ? pasteAndAnalyze
+            : analyze,
+        icon: Icon(
+          url.text.trim().isEmpty
+              ? Icons.content_paste_outlined
+              : Icons.arrow_forward_rounded,
+          size: 18,
         ),
-      const SizedBox(height: 22),
-      GridView(
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 4,
-          mainAxisExtent: 64 + MediaQuery.textScalerOf(context).scale(11) * 1.5,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 12,
-        ),
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-
+        label: Text(url.text.trim().isEmpty ? '링크 붙여넣기' : '링크 분석'),
+      ),
+      const SizedBox(height: 24),
+      Row(
         children: [
-          for (final entry in {
-            'youtube': 'YouTube',
-            'instagram': 'Instagram',
-            'tiktok': 'TikTok',
-            'x': 'X',
-            'reddit': 'Reddit',
-            'pinterest': 'Pinterest',
-            'facebook': 'Facebook',
-            'more': '더보기',
-          }.entries)
-            InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => platformLink(entry.key),
-              child: Column(
-                children: [
-                  Container(
-                    width: 52,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainerLowest,
-                      borderRadius: BorderRadius.circular(14),
+          Text('사이트', style: theme.textTheme.titleMedium),
+          const Spacer(),
+          TextButton(
+            onPressed: () => platformLink('more'),
+            child: const Text('모든 사이트'),
+          ),
+        ],
+      ),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final entry in {
+              'instagram': 'Instagram',
+              'pinterest': 'Pinterest',
+              'youtube': 'YouTube',
+              'tiktok': 'TikTok',
+            }.entries)
+              Padding(
+                padding: const EdgeInsets.only(right: 9),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => platformLink(entry.key),
+                  child: SizedBox(
+                    width: 76,
+                    child: Column(
+                      children: [
+                        SizedBox(
+                          height: 48,
+                          child: Center(
+                            child: PlatformMark(entry.key, size: 25),
+                          ),
+                        ),
+                        Text(
+                          entry.value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium,
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                     ),
-                    alignment: Alignment.center,
-                    child: entry.key == 'more'
-                        ? const Icon(Icons.more_horiz)
-                        : PlatformMark(entry.key, size: 34),
                   ),
-                  const SizedBox(height: 7),
-                  Text(
-                    entry.value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                ],
+                ),
               ),
-            ),
-        ],
-      ),
-      const SizedBox(height: 12),
-      Row(
-        children: [
-          Expanded(child: section('최근 링크')),
-          TextButton(
-            onPressed: () => redraw(() => showRecent = true),
-            child: const Text('전체 보기'),
-          ),
-        ],
-      ),
-      if (recent.isEmpty)
-        empty(Icons.link, '최근 링크가 없어요', '저장하고 싶은 링크를 붙여넣어 보세요.'),
-      ...recent.take(3).map(recentTile),
-      const SizedBox(height: 16),
-      Row(
-        children: [
-          Expanded(child: section('다운로드')),
-          TextButton(
-            onPressed: () => redraw(() => showHistory = true),
-            child: const Text('다운로드 내역'),
-          ),
-        ],
-      ),
-      ...active.map(jobTile),
-      if (active.isEmpty)
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 12),
-          child: Text('진행 중인 다운로드가 없어요.'),
+          ],
         ),
+      ),
+      ListTile(
+        minTileHeight: 52,
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.language_rounded),
+        title: const Text('인앱 브라우저'),
+        trailing: Icon(
+          Icons.chevron_right_rounded,
+          color: scheme.onSurfaceVariant,
+        ),
+        onTap: () => openBrowser('https://www.instagram.com/'),
+      ),
+      if (active.isNotEmpty) ...[
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            Expanded(child: Text('다운로드', style: theme.textTheme.titleMedium)),
+            TextButton(
+              onPressed: () => redraw(() => showHistory = true),
+              child: const Text('내역'),
+            ),
+          ],
+        ),
+        ...active.take(3).map(jobTile),
+      ],
+      if (recent.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        const Divider(),
+        Row(
+          children: [
+            Expanded(child: Text('최근 링크', style: theme.textTheme.titleMedium)),
+            TextButton(
+              onPressed: () => redraw(() => showRecent = true),
+              child: const Text('전체 보기'),
+            ),
+          ],
+        ),
+        ...recent.take(3).map(recentTile),
+      ],
     ];
+  }
+
+  Future<void> pasteAndAnalyze() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted || data?.text?.trim().isNotEmpty != true) {
+      if (mounted) showError(const FormatException('클립보드에 붙여넣을 링크가 없어요.'));
+      return;
+    }
+    redraw(() => url.text = data!.text!);
+    await analyze();
   }
 
   Future<void> platformLink(String key) async {
@@ -526,8 +558,8 @@ extension _FetchyScreens on _FetchyAppState {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const ListTile(title: Text('더 많은 플랫폼')),
-                for (final p in sites.keys.skip(7))
+                const ListTile(title: Text('모든 사이트')),
+                for (final p in sites.keys)
                   ListTile(
                     leading: PlatformMark(p, size: 28),
                     title: Text(platformName(p)),
@@ -541,7 +573,13 @@ extension _FetchyScreens on _FetchyAppState {
       if (choice == null) return;
       key = choice;
     }
-    await invoke('openUrl', {'url': sites[key]});
+    final target = sites[key];
+    if (target == null || !mounted) return;
+    if (key == 'instagram' || key == 'pinterest') {
+      openBrowser(target);
+    } else {
+      await invoke('openUrl', {'url': target});
+    }
   }
 
   Widget recentTile(Map<String, dynamic> item) => ListTile(
@@ -557,7 +595,7 @@ extension _FetchyScreens on _FetchyAppState {
       overflow: TextOverflow.ellipsis,
     ),
     subtitle: Text(
-      '${item['sourceUrl']}',
+      platformName(item['platform']),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: const TextStyle(fontSize: 11),
@@ -583,39 +621,6 @@ extension _FetchyScreens on _FetchyAppState {
         : age.inHours < 24
         ? '${age.inHours}시간 전'
         : '${age.inDays}일 전';
-  }
-
-  List<Widget> groupedSettings(BuildContext context) {
-    final result = <Widget>[];
-    var group = <Widget>[];
-    void flush() {
-      if (group.isEmpty) return;
-      result.add(
-        Card(
-          child: Column(
-            children: [
-              for (var i = 0; i < group.length; i++) ...[
-                group[i],
-                if (i < group.length - 1)
-                  const Divider(indent: 14, endIndent: 14),
-              ],
-            ],
-          ),
-        ),
-      );
-      group = [];
-    }
-
-    for (final widget in settingsPage()) {
-      if (widget is Padding && widget.child is Text) {
-        flush();
-        result.add(widget);
-      } else {
-        group.add(widget);
-      }
-    }
-    flush();
-    return result;
   }
 
   Widget previewCover(String? source, {double? height}) {
@@ -677,7 +682,7 @@ extension _FetchyScreens on _FetchyAppState {
           padding: const EdgeInsets.symmetric(vertical: 24),
           child: Row(
             children: [
-              if (busy && !analysisDelayed)
+              if (busy)
                 const SizedBox.square(
                   dimension: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
@@ -692,7 +697,7 @@ extension _FetchyScreens on _FetchyAppState {
                 child: Text(
                   analysisError ??
                       (analysisDelayed
-                          ? '플랫폼 응답이 지연되고 있어요. 다시 시도하거나 원본을 확인하세요.'
+                          ? '계속 확인하고 있어요. 처음 여는 링크는 30초 넘게 걸릴 수 있어요.'
                           : preview != null
                           ? '다운로드 가능한 화질을 확인하고 있어요.'
                           : '미리보기를 불러오고 있어요.'),
@@ -710,13 +715,16 @@ extension _FetchyScreens on _FetchyAppState {
                   child: const Text('원본 열기'),
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FilledButton(
-                  onPressed: analyze,
-                  child: const Text('다시 시도'),
+              // A retry cancels the running check and starts over, so offer it only after a failure.
+              if (analysisError != null) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: analyze,
+                    child: const Text('다시 시도'),
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
       ],
@@ -732,7 +740,7 @@ extension _FetchyScreens on _FetchyAppState {
           : '저장하기${selections.length > 1 ? ' (${selections.length}개)' : ''}',
     ),
   );
-  Widget selectionBody(BuildContext context, {bool compact = false}) {
+  Widget selectionBody(BuildContext context) {
     final assets = asMaps(analysis?['assets']);
     final cover = assets.firstOrNull?['thumbnail']?.toString();
     final kinds = [
@@ -743,85 +751,64 @@ extension _FetchyScreens on _FetchyAppState {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (compact)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: SizedBox(
-              width: 60,
-              height: 52,
-              child: previewCover(cover),
+        ListTile(
+          minTileHeight: 68,
+          contentPadding: EdgeInsets.zero,
+          leading: SizedBox(
+            width: 60,
+            height: 52,
+            child: cover == null || cover.isEmpty
+                ? Center(
+                    child: PlatformMark(platformName(analysis?['platform'])),
+                  )
+                : previewCover(cover),
+          ),
+          title: Text(
+            '${analysis?['title']}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(platformName(analysis?['platform'])),
+        ),
+        if (kinds.length > 1) ...[
+          const SizedBox(height: 16),
+          SegmentedButton<String>(
+            showSelectedIcon: false,
+            style: ButtonStyle(
+              backgroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.selected)
+                    ? Theme.of(context).colorScheme.primaryContainer
+                    : Theme.of(context).colorScheme.surfaceContainerLow,
+              ),
+              foregroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.selected)
+                    ? Theme.of(context).colorScheme.onPrimaryContainer
+                    : Theme.of(context).colorScheme.onSurface,
+              ),
+              side: const WidgetStatePropertyAll(BorderSide.none),
             ),
-            title: Text(
-              '${analysis?['title']}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Text(
-              '${analysis?['sourceUrl']}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          )
-        else ...[
-          Stack(
-            alignment: Alignment.center,
-            children: [
-              previewCover(cover, height: 200),
-              if (kind == 'video')
-                IconButton.filledTonal(
-                  tooltip: '원본에서 보기',
-                  onPressed: () =>
-                      invoke('openUrl', {'url': analysis?['sourceUrl']}),
-                  icon: const Icon(Icons.play_arrow, size: 34),
+            segments: [
+              for (final k in kinds)
+                ButtonSegment(
+                  value: k,
+                  label: Text(
+                    k == 'audio'
+                        ? '오디오'
+                        : k == 'image'
+                        ? '이미지'
+                        : '동영상',
+                  ),
                 ),
             ],
+            selected: {kind},
+            onSelectionChanged: (values) => redraw(() {
+              kind = values.first;
+              selectDefaults();
+            }),
           ),
-          const SizedBox(height: 14),
-          Text(
-            '${analysis?['title']}',
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 6),
-          Text('${platformName(analysis?['platform'])} · ${assets.length}개 항목'),
         ],
-        section('형식 선택'),
-        SegmentedButton<String>(
-          showSelectedIcon: false,
-          style: ButtonStyle(
-            backgroundColor: WidgetStateProperty.resolveWith(
-              (states) => states.contains(WidgetState.selected)
-                  ? compact
-                        ? fetchyBlue
-                        : Theme.of(context).colorScheme.surfaceContainerLowest
-                  : Theme.of(context).colorScheme.surfaceContainerLow,
-            ),
-            foregroundColor: WidgetStateProperty.resolveWith(
-              (states) => compact && states.contains(WidgetState.selected)
-                  ? Colors.white
-                  : Theme.of(context).colorScheme.onSurface,
-            ),
-            side: const WidgetStatePropertyAll(BorderSide.none),
-          ),
-          segments: [
-            for (final k in kinds)
-              ButtonSegment(
-                value: k,
-                label: Text(
-                  k == 'audio'
-                      ? '오디오'
-                      : k == 'image'
-                      ? '이미지'
-                      : '동영상',
-                ),
-              ),
-          ],
-          selected: {kind},
-          onSelectionChanged: (values) => redraw(() {
-            kind = values.first;
-            selectDefaults();
-          }),
-        ),
-        if (compact)
+        if (assets.length == 1 &&
+            (kind != 'image' || formatsFor(assets.first, kind).length > 1))
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(
@@ -844,8 +831,10 @@ extension _FetchyScreens on _FetchyAppState {
             onTap: () => showFormats(assets),
           )
         else
-          for (final asset in assets)
-            assetOptions(asset, multiple: assets.length > 1),
+          for (final asset in assets.where(
+            (a) => formatsFor(a, kind).isNotEmpty,
+          ))
+            assetOptions(asset, multiple: true),
         if (kind == 'video')
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -899,36 +888,35 @@ extension _FetchyScreens on _FetchyAppState {
             trailing: const Icon(Icons.chevron_right),
             onTap: audioTagsSheet,
           ),
-        section('저장 위치'),
-        Card(
-          child: ListTile(
-            leading: folderId != null
-                ? folderIcon(
-                    folders.where((f) => f['id'] == folderId).first,
-                    size: 24,
-                  )
-                : const Icon(Icons.folder_outlined),
-            title: Text(
-              folders
-                      .where((f) => f['id'] == folderId)
-                      .firstOrNull?['name']
-                      ?.toString() ??
-                  platformFolderLabel(),
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
-              final picked = await chooseFolder(
-                initial: folderId,
-                title: '폴더 선택',
-                automatic: true,
-              );
-              if (picked != null) {
-                redraw(() => folderId = picked.isEmpty ? null : picked);
-              }
-            },
+        const Divider(),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: folderId != null
+              ? folderIcon(
+                  folders.where((f) => f['id'] == folderId).first,
+                  size: 24,
+                )
+              : const Icon(Icons.folder_outlined),
+          title: Text(
+            folders
+                    .where((f) => f['id'] == folderId)
+                    .firstOrNull?['name']
+                    ?.toString() ??
+                platformFolderLabel(),
           ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            final picked = await chooseFolder(
+              initial: folderId,
+              title: '폴더 선택',
+              automatic: true,
+            );
+            if (picked != null) {
+              redraw(() => folderId = picked.isEmpty ? null : picked);
+            }
+          },
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
       ],
     );
   }
@@ -1045,6 +1033,52 @@ extension _FetchyScreens on _FetchyAppState {
         .map((f) => selectionKey(asset['id'], f['id']))
         .where(selected.contains)
         .firstOrNull;
+    if (multiple && updateSheet == null && formats.isNotEmpty) {
+      return Row(
+        children: [
+          Expanded(
+            child: CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: SizedBox(
+                width: 54,
+                height: 48,
+                child: previewCover(asset['thumbnail']?.toString()),
+              ),
+              title: Text(
+                '${asset['title']}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: chosen == null
+                  ? null
+                  : Text(selectedFormatLabel(asset)),
+              value: chosen != null,
+              onChanged: busy
+                  ? null
+                  : (value) => redraw(
+                      () => selectFormat(
+                        asset,
+                        kind,
+                        value == true
+                            ? selectionKey(
+                                asset['id'],
+                                (preferredFormat(asset, kind) ??
+                                    formats.first)['id'],
+                              )
+                            : null,
+                      ),
+                    ),
+            ),
+          ),
+          if (allFormats.length > 1)
+            IconButton(
+              tooltip: '화질·포맷 선택',
+              onPressed: busy ? null : () => showFormats([asset]),
+              icon: const Icon(Icons.tune_rounded, size: 20),
+            ),
+        ],
+      );
+    }
     return Column(
       children: [
         if (multiple)

@@ -53,6 +53,13 @@ class PlatformDeviceTest {
             stream.put("vcodec", "none").put("acodec", "none")
             try { engine.parseExtractedMedia(URI("https://example.com/post/fixture"), "Naver TV", video); fail("Explicit codec absence must never be inferred as media") }
             catch (_: java.io.IOException) { }
+
+            stream.put("vcodec", "h264").put("protocol", "m3u8_native")
+            video.getJSONArray("formats").put(JSONObject().put("format_id", "hls-audio").put("ext", "mp4")
+                .put("vcodec", "none").put("protocol", "m3u8_native").put("url", "https://player.vimeo.com/example.m3u8"))
+            val hls = engine.parseExtractedMedia(URI("https://vimeo.com/123"), "Vimeo", video).getJSONArray("assets").getJSONObject(0)
+            resolved.add(hls.optString("resolvedInfo"))
+            assertEquals("original+hls-audio", hls.getJSONArray("formats").getJSONObject(0).getString("selector"))
         } finally { resolved.filter { it.isNotBlank() }.forEach { File(context.noBackupFilesDir, "resolved-media/$it.json").delete() } }
     }
 
@@ -127,14 +134,21 @@ class PlatformDeviceTest {
             val fs = asset.getJSONArray("formats")
             val available = (0 until fs.length()).map { fs.getJSONObject(it) }.filter { it.optString("kind") == kind }
             val preferred = if (kind == "audio") available.filter { it.optString("ext") == store.settings().optString("audioFormat", "m4a") } else available
-            val selected = preferred.ifEmpty { available }
-                .minByOrNull { it.optInt("height").takeIf { h -> h > 0 } ?: 99999 }!!
+            val candidates = preferred.ifEmpty { available }
+            val selected = if (args.getString("highestQuality") == "true") {
+                candidates.maxWith(compareBy<JSONObject> { it.optInt("height") }.thenBy { it.optLong("bitrate") })
+            } else candidates.minByOrNull { it.optInt("height").takeIf { h -> h > 0 } ?: 99999 }!!
             val job = JSONObject().put("id", id).put("sourceUrl", analysis.getString("sourceUrl")).put("asset", asset).put("selection", selected)
                 .put("assetId", asset.getString("id")).put("formatId", selected.getString("id")).put("kind", kind)
+                .put("platform", analysis.getString("platform"))
                 .put("settings", store.settings()).put("rootUri", store.settings().optString("rootUri"))
             val file = engine.download(job, work) { _, _, bytes, _ -> if (bytes > 32 * 1024 * 1024 || SystemClock.elapsedRealtime() - start > 90000) engine.cancel(id) }
             assertTrue(file.length() > 100)
-            assertTrue(selected.has("mediaMetadata"))
+            val metadata = selected.getJSONObject("mediaMetadata")
+            val width = metadata.optInt("width")
+            val height = metadata.optInt("height")
+            args.getString("minResolution")?.toInt()?.let { assertTrue("Actual media is ${width}x$height", minOf(width, height) >= it) }
+            if (args.getString("requireMergedAudio") == "true") assertTrue(selected.optBoolean("needsMerge"))
             var saved = false
             if (store.settings().optString("rootUri").isNotEmpty()) {
                 // One disposable folder tests the same SAF publisher without changing platform mappings.
@@ -150,6 +164,8 @@ class PlatformDeviceTest {
             }
             instrumentation.sendStatus(0, Bundle().apply { putString("platformResult", JSONObject().put("platform", analysis.getString("platform"))
                 .put("kind", kind).put("assets", assets.length()).put("analysisMs", analyzedMs).put("totalMs", SystemClock.elapsedRealtime() - start)
+                .put("width", width).put("height", height).put("selectedFormat", selected.getString("id"))
+                .put("selectedBitrate", selected.optLong("bitrate")).put("mergedAudio", selected.optBoolean("needsMerge"))
                 .put("bytes", file.length()).put("ext", file.extension).put("safSaved", saved).toString()) })
         } finally { engine.cancel(id); work.deleteRecursively(); store.delete("jobs", id) }
     }

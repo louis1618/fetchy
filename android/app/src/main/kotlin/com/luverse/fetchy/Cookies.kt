@@ -5,11 +5,10 @@ import android.content.Context
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import android.view.View
 import android.webkit.*
 import android.widget.*
 import org.json.JSONObject
@@ -34,8 +33,7 @@ internal fun xApiCookieRows(rows: List<String>): List<String> {
 /** Encrypted Netscape cookie vault. Disk APIs should run off the UI thread.
  * updatedAt is Unix milliseconds. Caller deletes temporary() files in finally;
  * startup may delete stale files under noBackupFilesDir/fetchy-cookie-temp.
- * WebView cookies are process-wide: delete clears ALL WebView sessions asynchronously,
- * but leaves other encrypted vaults intact. Extend REGISTRY in source for other sites.
+ * Browser sessions and per-platform download credentials are cleared separately.
  */
 class CookieVault(context: Context) {
     private val app = context.applicationContext
@@ -66,10 +64,6 @@ class CookieVault(context: Context) {
         AtomicFile(File(directory, "$id.enc")).delete()
         temps.listFiles()?.filter { it.name.startsWith("$id-") }?.forEach {
             check(it.delete() || !it.exists()) { "Cannot delete temporary cookies" }
-        }
-        // CookieManager cannot enumerate original cookie domain/path scopes reliably.
-        Handler(Looper.getMainLooper()).post {
-            CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
         }
         Unit
     }
@@ -274,14 +268,14 @@ class WebLoginActivity : Activity() {
         catch (_: IllegalArgumentException) { finish(); return }
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val status = TextView(this).apply {
-            text = "If this provider blocks WebView login, import a Netscape cookies file instead."
+            visibility = View.GONE
             setPadding(16, 16, 16, 16)
         }
         layout.addView(status)
         val controls = LinearLayout(this)
-        val save = Button(this).apply { text = "Save cookies" }
+        val save = Button(this).apply { text = "다운로드에 연결" }
         controls.addView(save, LinearLayout.LayoutParams(0, -2, 1f))
-        controls.addView(Button(this).apply { text = "Close"; setOnClickListener { finish() } }, LinearLayout.LayoutParams(0, -2, 1f))
+        controls.addView(Button(this).apply { text = "닫기"; setOnClickListener { finish() } }, LinearLayout.LayoutParams(0, -2, 1f))
         layout.addView(controls)
         setContentView(layout)
         try {
@@ -309,10 +303,10 @@ class WebLoginActivity : Activity() {
                 override fun shouldOverrideUrlLoading(view: WebView, url: String) = !permitted(url)
                 override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                     handler.cancel()
-                    status.text = "Secure login failed. Import a Netscape cookies file instead."
+                    status.visibility = View.VISIBLE; status.text = "보안 연결에 실패했어요."
                 }
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                    if (!permitted(url)) { view.stopLoading(); status.text = "Navigation blocked. Use file import if login cannot continue." }
+                    if (!permitted(url)) { view.stopLoading(); status.visibility = View.VISIBLE; status.text = "지원하지 않는 주소로 이동할 수 없어요." }
                 }
             }
             layout.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -324,13 +318,13 @@ class WebLoginActivity : Activity() {
                     setResult(RESULT_OK)
                     finish()
                 } catch (_: Exception) {
-                    status.text = "Could not save cookies. Try logging in or import a Netscape cookies file."
+                    status.visibility = View.VISIBLE; status.text = "로그인한 후 다시 연결해 주세요."
                     save.isEnabled = true
                 }
             }
         } catch (_: Exception) {
             save.isEnabled = false
-            status.text = "WebView login is unavailable. Import a Netscape cookies file instead."
+            status.visibility = View.VISIBLE; status.text = "로그인 화면을 열 수 없어요. 쿠키 파일을 가져올 수 있습니다."
         }
     }
     override fun onDestroy() {

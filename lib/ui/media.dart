@@ -1,269 +1,293 @@
 part of '../main.dart';
 
 extension _FetchyMedia on _FetchyAppState {
-  Widget fileScroll(BuildContext context) => CustomScrollView(
-    slivers: [
-      const SliverToBoxAdapter(child: SizedBox(height: 12)),
-      for (final widget in fileBrowser(context))
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          sliver: widget is GridView
-              ? SliverGrid(
-                  delegate: widget.childrenDelegate,
-                  gridDelegate: widget.gridDelegate,
-                )
-              : SliverToBoxAdapter(child: widget),
-        ),
-      const SliverToBoxAdapter(child: SizedBox(height: 100)),
-    ],
-  );
-  List<Widget> fileBrowser(BuildContext context) {
+  Widget fileScroll(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final nested = browseFolder.isNotEmpty;
+    final filter = nested ? 'all' : fileFilter;
+    final query = fileSearch.trim().toLowerCase();
     bool matches(Map<String, dynamic> item) =>
-        fileSearch.isEmpty ||
-        '${item['name']}'.toLowerCase().contains(fileSearch.toLowerCase());
-    final folderList = folders
-        .where(
-          (f) => fileFilter == 'favorite'
-              ? f['favorite'] == true
-              : fileFilter == 'recent'
-              ? false
-              : (f['parentId']?.toString() ?? '') == browseFolder,
-        )
-        .where(matches)
-        .toList();
-    const platformOrder = {
-      'youtube': 0,
-      'instagram': 1,
-      'tiktok': 2,
-      'x': 3,
-      'reddit': 4,
-      'pinterest': 5,
-      'facebook': 6,
-      'other': 7,
+        query.isEmpty || '${item['name']}'.toLowerCase().contains(query);
+    final allFolders = folders;
+    final allFiles = asMaps(snapshot['files']);
+    final parents = {
+      for (final folder in allFolders)
+        '${folder['id']}': folder['parentId']?.toString() ?? '',
     };
-    folderList.sort((a, b) {
-      final order = (platformOrder['${a['platform']}'.toLowerCase()] ?? 8)
-          .compareTo(platformOrder['${b['platform']}'.toLowerCase()] ?? 8);
-      return order != 0 ? order : '${a['name']}'.compareTo('${b['name']}');
-    });
-    final files =
-        asMaps(snapshot['files'])
+    final counts = <String, int>{};
+    for (final file in allFiles) {
+      var parent = file['folderId']?.toString() ?? '';
+      final seen = <String>{};
+      while (parent.isNotEmpty && seen.add(parent)) {
+        counts.update(parent, (count) => count + 1, ifAbsent: () => 1);
+        parent = parents[parent] ?? '';
+      }
+    }
+    final visibleFolders =
+        allFolders
             .where(
-              (f) => fileFilter == 'favorite'
-                  ? f['favorite'] == true
-                  : fileFilter == 'recent'
-                  ? true
-                  : !nested || f['folderId'] == browseFolder,
+              (f) =>
+                  matches(f) &&
+                  switch (filter) {
+                    'favorite' => f['favorite'] == true,
+                    'recent' => false,
+                    _ => (f['parentId']?.toString() ?? '') == browseFolder,
+                  },
             )
-            .where(matches)
             .toList()
           ..sort(
-            (a, b) => ((b['createdAt'] as num?) ?? 0).compareTo(
-              (a['createdAt'] as num?) ?? 0,
+            (a, b) => '${a['name']}'.toLowerCase().compareTo(
+              '${b['name']}'.toLowerCase(),
             ),
           );
-    final pending = asMaps(snapshot['jobs'])
-        .where(
-          (j) =>
-              fileFilter != 'favorite' &&
-              '${j['title']}'.toLowerCase().contains(
-                fileSearch.toLowerCase(),
-              ) &&
-              ![
-                'completed',
-                'failed',
-                'canceled',
-                'cancelled',
-              ].contains(j['state']) &&
-              (browseFolder.isEmpty || j['folderId'] == browseFolder),
-        )
-        .toList();
-    return [
-      if (searchVisible)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: TextField(
-            onChanged: (v) => redraw(() => fileSearch = v),
-            decoration: const InputDecoration(
-              hintText: '이름으로 검색',
-              prefixIcon: Icon(Icons.search),
+    final finished = {
+      for (final job in asMaps(snapshot['jobs']))
+        if (job['completedAt'] is num)
+          '${job['id']}': job['completedAt'] as num,
+    };
+    num savedAt(Map<String, dynamic> f) =>
+        (f['savedAt'] as num?) ??
+        finished['${f['id']}'] ??
+        (f['createdAt'] as num?) ??
+        0;
+    final visibleFiles =
+        allFiles
+            .where(
+              (f) =>
+                  matches(f) &&
+                  switch (filter) {
+                    'favorite' => f['favorite'] == true,
+                    'recent' => true,
+                    _ => (f['folderId']?.toString() ?? '') == browseFolder,
+                  },
+            )
+            .toList()
+          ..sort((a, b) => savedAt(b).compareTo(savedAt(a)));
+    Widget header(String label) => Padding(
+      padding: const EdgeInsets.only(top: 24, bottom: 10),
+      child: Text(label, style: theme.textTheme.titleSmall),
+    );
+    SliverPadding padded(Widget sliver) => SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      sliver: sliver,
+    );
+    return CustomScrollView(
+      key: PageStorageKey('files:$browseFolder:$filter'),
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        if (!nested)
+          padded(
+            SliverToBoxAdapter(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: scheme.outlineVariant),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    for (final (value, title) in [
+                      ('all', '폴더'),
+                      ('recent', '최근 저장'),
+                      ('favorite', '즐겨찾기'),
+                    ])
+                      Expanded(
+                        child: Semantics(
+                          selected: filter == value,
+                          child: InkWell(
+                            onTap: () => redraw(() => fileFilter = value),
+                            child: Container(
+                              constraints: const BoxConstraints(minHeight: 48),
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(
+                                    width: 2,
+                                    color: filter == value
+                                        ? scheme.primary
+                                        : Colors.transparent,
+                                  ),
+                                ),
+                              ),
+                              child: Text(
+                                title,
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  color: filter == value
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant,
+                                  fontWeight: filter == value
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
-        ),
-      if (!nested)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 18),
-          child: Row(
-            children: [
-              for (final filter in [
-                ('all', '전체 (${asMaps(snapshot['files']).length})'),
-                ('favorite', '즐겨찾기'),
-                ('recent', '최근 항목'),
-              ])
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 3),
-                    child: ChoiceChip(
-                      showCheckmark: false,
-                      label: Text(
-                        filter.$2,
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      selected: fileFilter == filter.$1,
-                      onSelected: (_) => redraw(() => fileFilter = filter.$1),
+        if (nested)
+          if (allFolders
+                  .where(
+                    (f) => f['id'] == browseFolder && f['parentId'] != null,
+                  )
+                  .firstOrNull
+              case final folder?)
+            padded(
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 4),
+                  child: Text(
+                    folderPath(folder),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
                 ),
-            ],
-          ),
-        ),
-      if ((settings['rootUri']?.toString() ?? '').isEmpty)
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.folder_open),
-            title: const Text('기본 저장 폴더 만들기'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => mutate('ensureRoot'),
-          ),
-        ),
-      if (folderList.isNotEmpty)
-        GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          childAspectRatio: 1.15,
-          crossAxisSpacing: 12,
-          mainAxisSpacing: 12,
-          children: [for (final folder in folderList) folderCard(folder)],
-        ),
-      if (folderList.isNotEmpty) const SizedBox(height: 14),
-      if (files.isNotEmpty || pending.isNotEmpty)
-        GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          childAspectRatio: 1.18,
-          crossAxisSpacing: 6,
-          mainAxisSpacing: 6,
-          children: [
-            for (final job in pending) pendingTile(job),
-            for (final file in files) Builder(builder: (_) => mediaTile(file)),
-          ],
-        ),
-      if (folderList.isEmpty && files.isEmpty && pending.isEmpty)
-        empty(
-          Icons.folder_open_rounded,
-          '아직 항목이 없어요',
-          '+ 버튼으로 폴더를 만들거나 새 파일을 저장하세요.',
-        ),
-    ];
-  }
-
-  Widget pendingTile(Map<String, dynamic> job) {
-    final progress = (job['progress'] as num?)?.toDouble() ?? -1;
-    return InkWell(
-      onTap: () => redraw(() {
-        tab = 0;
-        showHistory = true;
-      }),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          MediaCover(source: asMap(job['asset'])['thumbnail']?.toString()),
-          Positioned(
-            left: 8,
-            right: 8,
-            bottom: 8,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 2,
-                  ),
-                  color: Colors.black54,
-                  child: Text(
-                    job['state'] == 'queued'
-                        ? '${job['queueReason'] ?? '대기 중'}'
-                        : progress < 0
-                        ? '대기 중'
-                        : '${progress.round()}%',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
+              ),
+            ),
+        if (searchVisible)
+          padded(
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: TextField(
+                  controller: fileSearchController,
+                  onChanged: (value) => redraw(() => fileSearch = value),
+                  decoration: const InputDecoration(
+                    hintText: '이름으로 검색',
+                    prefixIcon: Icon(Icons.search),
                   ),
                 ),
-                const SizedBox(height: 5),
-                LinearProgressIndicator(
-                  value: progress < 0 ? null : (progress / 100).clamp(0, 1),
-                  minHeight: 4,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ],
+              ),
+            ),
+          ),
+        if (connectionError != null)
+          padded(
+            SliverToBoxAdapter(
+              child: settingsRow(
+                connectionError!,
+                value: '재연결',
+                onTap: refresh,
+              ),
+            ),
+          ),
+        if (visibleFolders.isNotEmpty) ...[
+          if (visibleFiles.isNotEmpty || nested || filter == 'favorite')
+            padded(SliverToBoxAdapter(child: header('폴더')))
+          else
+            const SliverToBoxAdapter(child: SizedBox(height: 12)),
+          padded(
+            SliverList.builder(
+              itemCount: visibleFolders.length,
+              itemBuilder: (context, index) {
+                final folder = visibleFolders[index];
+                return Column(
+                  children: [
+                    folderRow(folder, counts['${folder['id']}'] ?? 0),
+                    if (index + 1 < visibleFolders.length) const Divider(),
+                  ],
+                );
+              },
             ),
           ),
         ],
-      ),
+        if (visibleFiles.isNotEmpty) ...[
+          if (visibleFolders.isNotEmpty)
+            padded(SliverToBoxAdapter(child: header('파일')))
+          else
+            const SliverToBoxAdapter(child: SizedBox(height: 14)),
+          padded(
+            SliverGrid.builder(
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 210,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 1.18,
+              ),
+              itemCount: visibleFiles.length,
+              itemBuilder: (context, index) => mediaTile(visibleFiles[index]),
+            ),
+          ),
+        ],
+        if (visibleFolders.isEmpty && visibleFiles.isEmpty)
+          padded(
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 54),
+                child: Column(
+                  children: [
+                    Icon(
+                      query.isNotEmpty
+                          ? Icons.search_off_rounded
+                          : filter == 'favorite'
+                          ? Icons.star_outline_rounded
+                          : Icons.folder_open_outlined,
+                      size: 32,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      query.isNotEmpty
+                          ? '검색 결과가 없어요'
+                          : switch (filter) {
+                              'favorite' => '즐겨찾기가 없어요',
+                              'recent' => '저장한 파일이 없어요',
+                              _ => '이 폴더가 비어 있어요',
+                            },
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        const SliverToBoxAdapter(child: SizedBox(height: 100)),
+      ],
     );
   }
 
-  Widget folderCard(Map<String, dynamic> folder) {
-    final ids = folderDescendants('${folder['id']}');
-    final count = asMaps(snapshot['files'])
-        .where((f) => ids.contains(f['folderId']))
-        .length;
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => redraw(() {
-          browseFolder = '${folder['id']}';
-          fileFilter = 'all';
-          fileSearch = '';
-        }),
-        onLongPress: () => folderMenu(folder),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 8, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  folderIcon(folder, size: 30),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: '${folder['name']} 폴더 관리',
-                    onPressed: () => folderMenu(folder),
-                    icon: const Icon(Icons.more_vert, size: 20),
-                  ),
-                ],
-              ),
-              const Spacer(),
-              Text(
-                '${folder['name']}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '$count개의 파일',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: Theme.of(pageContext).colorScheme.onSurface
-                      .withValues(alpha: .6),
-                ),
-              ),
-            ],
+  Widget folderRow(Map<String, dynamic> folder, int count) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    minTileHeight: 64,
+    leading: folder['platform'] == null
+        ? folderIcon(folder, size: 24)
+        : SizedBox.square(
+            dimension: 36,
+            child: Center(child: PlatformMark('${folder['platform']}')),
           ),
-        ),
-      ),
-    );
-  }
+    title: Text(
+      '${folder['name']}',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    ),
+    subtitle: Text('$count개'),
+    trailing: IconButton(
+      tooltip: '${folder['name']} 폴더 관리',
+      onPressed: () => folderMenu(folder),
+      icon: const Icon(Icons.more_horiz_rounded),
+    ),
+    onLongPress: () => folderMenu(folder),
+    onTap: () => redraw(() {
+      if (browseFolder.isEmpty) {
+        folderReturnFilter = fileFilter;
+        folderReturnSearch = fileSearch;
+      }
+      browseFolder = '${folder['id']}';
+      fileFilter = 'all';
+      fileSearch = '';
+      fileSearchController.clear();
+    }),
+  );
 
   Future<void> loadDetails(Map<String, dynamic> file) async {
     final id = '${file['id']}';
@@ -299,51 +323,69 @@ extension _FetchyMedia on _FetchyAppState {
     final data = detailFor(file);
     final duration = durationLabel(data['duration']);
     return Semantics(
-      label: '${file['name']}',
       button: true,
       child: InkWell(
         onTap: () => fileDetail(file),
         onLongPress: () => fileMenu(file),
-        child: Stack(
-          fit: StackFit.expand,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            MediaCover(
-              source:
-                  data['previewPath']?.toString() ??
-                  data['thumbnail']?.toString(),
-              icon: '${file['mime']}'.startsWith('audio')
-                  ? Icons.audio_file_outlined
-                  : Icons.image_outlined,
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  MediaCover(
+                    source:
+                        data['previewPath']?.toString() ??
+                        data['thumbnail']?.toString(),
+                    icon: '${file['mime']}'.startsWith('audio')
+                        ? Icons.audio_file_outlined
+                        : Icons.image_outlined,
+                  ),
+                  if (duration.isNotEmpty)
+                    Positioned(
+                      right: 6,
+                      bottom: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: .65),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          duration,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (file['favorite'] == true)
+                    const Positioned(
+                      left: 6,
+                      top: 6,
+                      child: Icon(Icons.star, color: Colors.amber, size: 18),
+                    ),
+                  if (file['missing'] == true)
+                    const Center(
+                      child: Icon(Icons.warning_amber, color: Colors.orange),
+                    ),
+                ],
+              ),
             ),
-            if (duration.isNotEmpty)
-              Positioned(
-                right: 6,
-                bottom: 6,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: .65),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    duration,
-                    style: const TextStyle(color: Colors.white, fontSize: 11),
-                  ),
-                ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(2, 6, 2, 0),
+              child: Text(
+                '${file['name']}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(pageContext).textTheme.labelMedium,
               ),
-            if (file['favorite'] == true)
-              const Positioned(
-                left: 6,
-                top: 6,
-                child: Icon(Icons.star, color: Colors.amber, size: 18),
-              ),
-            if (file['missing'] == true)
-              const Center(
-                child: Icon(Icons.warning_amber, color: Colors.orange),
-              ),
+            ),
           ],
         ),
       ),

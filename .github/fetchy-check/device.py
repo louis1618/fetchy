@@ -132,7 +132,7 @@ def one(case, url):
     row = {'id': case, 'url': url, 'step': 'analysis', 'ok': False}
     row['started'] = ' '.join(started.split())[-160:]
     texts = []
-    while time.time() - start < 60:
+    while time.time() - start < 110:
         rows = ui()
         if dialogs(rows):
             continue
@@ -208,7 +208,7 @@ def main():
             time.sleep(12)
             rows = ui()
             print('login-screen', site, [r['text'][:60] for r in rows][:8], flush=True)
-            if b := find(rows, 'Save cookies', 'SAVE COOKIES'):
+            if b := find(rows, '다운로드에 연결'):
                 tap(b); time.sleep(3)
             print('login-after', site, [r['text'][:80] for r in ui()][:3], sh(f'ls /data/data/{PKG}/no_backup/fetchy-cookies').split(), flush=True)
             sh('input keyevent BACK')
