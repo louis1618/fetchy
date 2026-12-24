@@ -17,8 +17,8 @@ SETS = {
                ('pinterest-photo', 'https://www.pinterest.com/pin/858146903966145189/'), ('bluesky-photo', 'https://bsky.app/profile/bsky.app/post/3kh5rarr3gn2n'),
                ('linkedin-video', 'https://www.linkedin.com/posts/the-mathworks_2_what-is-mathworks-cloud-center-activity-7151241570371948544-4Gu7'),
                ('naver-tv', 'https://tv.naver.com/v/67838091')],
-    # Cookies saved from the sign-in screen without signing in: visitor cookies only.
-    'visitor-cookies': [('x-video', 'https://x.com/perrypumas/status/1065692031626829824'), ('ig-reel', 'https://www.instagram.com/reel/DaupWjVARQ_/'),
+    # The sign-in pages are opened first, without signing in.
+    'login': [('x-video', 'https://x.com/perrypumas/status/1065692031626829824'), ('ig-reel', 'https://www.instagram.com/reel/DaupWjVARQ_/'),
                         ('ig-photo', 'https://www.instagram.com/p/BoHk1haB5tM/'), ('tiktok-video', 'https://www.tiktok.com/@memezar/video/7449708266168274208'),
                         ('facebook-reel', 'https://www.facebook.com/reel/1195289147628387')],
     'files': [('direct-video', W3 + 'mov_bbb.mp4'), ('direct-image', W3 + 'pic_trulli.jpg')],
@@ -138,12 +138,12 @@ def one(case, url):
         if dialogs(rows):
             continue
         texts = [r['text'].replace('\n', ' / ')[:90] for r in rows if r['pkg'] == PKG] or texts
-        if b := find(rows, '저장하기'):
+        if b := next((r for r in rows if r['enabled'] and re.match(r'(\d+개 )?저장하기', r['text'])), None):
             row.update(step='enqueue', analysis_s=round(time.time() - start, 1))
             shot(case + '-choices')
             tap(b)
             break
-        if any(t.startswith('다시 시도') for t in texts) and '확인하고 있어요' not in ' '.join(texts) and '지연' not in ' '.join(texts):
+        if any(re.match('다시 (시도|해보기)|로그인하고|원본|오류', t) for t in texts) and '확인' not in ' '.join(texts):
             row['screen'] = texts
             shot(case + '-failed')
             picture(case + '-failed')
@@ -179,6 +179,75 @@ def one(case, url):
     return row
 
 
+def step(name, rows=None):
+    shot(name)
+    picture(name)
+    print('SCREEN ' + name, [r['text'].replace('\n', ' / ')[:60] for r in (rows or ui())][:12], flush=True)
+
+
+def wait_for(*words, limit=25):
+    end = time.time() + limit
+    while time.time() < end:
+        rows = ui()
+        if dialogs(rows):
+            continue
+        if b := next((r for r in rows for w in words if w in r['text']), None):
+            return b
+        time.sleep(1)
+
+
+def login_pages():
+    for site in ('Instagram', 'X', 'TikTok', 'Facebook', 'YouTube'):
+        sh('am force-stop ' + PKG)
+        sh(f'am start -W -n {PKG}/.MainActivity')
+        for word in ('로그인', site):
+            time.sleep(1)
+            rows = ui()
+            if b := next((r for r in rows if r['text'].split('\n')[0].split(',')[0] == word), None):
+                tap(b)
+        time.sleep(1)
+        if (b := next((r for r in ui() if r['text'] in ('로그인하기', '로그인')), None)) and not wait_for('에 로그인해 주세요', limit=2):
+            tap(b)
+        opened = wait_for('에 로그인해 주세요') is not None
+        time.sleep(8)
+        step('login-' + site)
+        answer = None
+        if b := wait_for('그대로인가요', limit=5):
+            tap(b)
+            answer = wait_for('안 보여요', '확인했어요')
+        print('LOGIN ' + json.dumps({'site': site, 'opened': opened, 'without_account': answer and answer['text'][:60]}, ensure_ascii=False), flush=True)
+    sh('am force-stop ' + PKG)
+
+
+def library():
+    sh('am force-stop ' + PKG)
+    sh(f'am start -W -n {PKG}/.MainActivity')
+    if b := wait_for(' 영상'):
+        step('library')
+        tap(b)
+        time.sleep(3)
+        step('playing')
+        print('PLAY ' + json.dumps({'player': 'MediaPlayer' in sh('dumpsys audio | grep -i "u/pid" | grep started') or sh('dumpsys audio | grep -c "state:started"').strip()}), flush=True)
+    else:
+        step('library-empty')
+
+
+def copied():
+    # A link copied inside the app's own field stands in for one copied elsewhere.
+    sh('am force-stop ' + PKG)
+    sh(f'am start -W -n {PKG}/.MainActivity')
+    if b := wait_for('직접', '주소 입력', '링크 입력'):
+        tap(b)
+        time.sleep(2)
+        sh("input text 'https://x.com/carrotsprout_/status/1577924293023133696'")
+        sh('input keycombination 113 29; input keycombination 113 31')
+        time.sleep(1)
+    sh('am force-stop ' + PKG)
+    sh(f'am start -W -n {PKG}/.MainActivity')
+    print('COPIED ' + json.dumps({'offered': wait_for('방금 복사한', limit=20) is not None}), flush=True)
+    step('copied')
+
+
 def logs():
     pid = sh('pidof ' + PKG).strip().split(' ')[0]
     text = adb('logcat', '-d', '-v', 'time')
@@ -197,22 +266,14 @@ def main():
         rows = ui()
         if b := find(rows, '시작하기'):
             tap(b); time.sleep(3); break
-        if find(rows, '홈', '링크'):
+        if find(rows, '보관함', '링크'):
             break
         time.sleep(2)
     shot('home')
     print('home', [r['text'][:40] for r in ui()][:14], flush=True)
     sh('input keyevent HOME')
-    if sys.argv[2] == 'visitor-cookies':
-        for site in ('x', 'instagram', 'tiktok', 'facebook'):
-            sh(f'am start -W -n {PKG}/.WebLoginActivity --es platform {site}')
-            time.sleep(12)
-            rows = ui()
-            print('login-screen', site, [r['text'][:60] for r in rows][:8], flush=True)
-            if b := find(rows, '다운로드에 연결'):
-                tap(b); time.sleep(3)
-            print('login-after', site, [r['text'][:80] for r in ui()][:3], sh(f'ls /data/data/{PKG}/no_backup/fetchy-cookies').split(), flush=True)
-            sh('input keyevent BACK')
+    if sys.argv[2] == 'login':
+        login_pages()
     results = []
     for n, (case, url) in enumerate(SETS[sys.argv[2]]):
         # Every link starts from a closed app, so one stuck screen cannot spoil the next.
@@ -226,6 +287,8 @@ def main():
     if sys.argv[2] == 'files':
         r = one('second-share-open-app', W3 + 'mov_bbb.mp4')
         print('DEV ' + json.dumps(r, ensure_ascii=False), flush=True)
+        library()
+        copied()
     # What the app's own diagnostics recorded, already stripped of links and IDs.
     for f in records('failureLog'):
         print('FAILURE ' + json.dumps({k: v for k, v in f.items() if k != 'id'}, ensure_ascii=False), flush=True)

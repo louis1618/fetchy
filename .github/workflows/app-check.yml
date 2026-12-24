@@ -39,7 +39,7 @@ jobs:
           yes 2>/dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' >/dev/null || true
       - run: flutter pub get
       - run: flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
-      - run: cd android && ./gradlew -q :app:testReleaseUnitTest
+      - run: cd android && ./gradlew -q :app:testReleaseUnitTest :app:compileDebugAndroidTestKotlin
       - uses: actions/upload-artifact@v4
         with:
           name: apk
@@ -75,7 +75,7 @@ jobs:
       fail-fast: false
       matrix:
         api: [36]
-        set: [files, x, instagram, social, engine, visitor-cookies]
+        set: [files, x, instagram, social, engine, login]
         include:
           - { api: 33, set: x }
           - { api: 33, set: instagram }
