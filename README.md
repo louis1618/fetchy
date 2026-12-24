@@ -9,6 +9,7 @@ YouTube, Instagram, TikTok, X, Reddit, Pinterest, Facebook, Bluesky, Twitch, Vim
 ## Features
 
 - 링크 붙여넣기·공유, 미리보기, 미디어·화질·포맷 선택. 영상/오디오 탭은 선택한 유형만 저장하며 화질은 설정값 또는 최고 화질로 자동 선택합니다.
+- Threads, 네이버 블로그·카페 공개 글, Telegram, Imgur, Flickr, WordPress, Reddit의 사진도 게시물에 실린 원본으로 저장합니다.
 - 진행률을 확인하며 개별 다운로드를 대기열에 넣고 일시정지·재개·취소·재시도하거나 백그라운드에서 실행합니다.
 - 미디어와 선택 자막(SRT/VTT)을 저장하고, 오디오 태그·커버를 추가하며 영상·오디오를 앱에서 재생합니다.
 - 폴더와 하위 폴더, 즐겨찾기를 관리하고 Android 저장소 앱에서 파일을 열거나 공유합니다.
@@ -33,7 +34,7 @@ Android 7.0(API 24) 이상이 필요하며 ARM64와 x86_64 APK를 제공합니�
 
 ## Build and verify
 
-빌드 방법은 [빌드 문서](docs/build.md)를 참고하세요. 1.0.9는 Flutter 분석과 위젯 47개, JVM 31개, Android 12 실기기 30개 검사를 통과했습니다. 상세 결과와 제한은 [검증 기록](docs/verification.md)에 있습니다.
+빌드 방법은 [빌드 문서](docs/build.md)를 참고하세요. 브랜치에 올릴 때마다 GitHub Actions가 화면·단위 검사를 하고, 빌드한 앱으로 에뮬레이터에서 실제 공개 링크를 저장해 봅니다. 상세 결과와 제한은 [검증 기록](docs/verification.md)에 있습니다.
 
 ## License
 

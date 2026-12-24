@@ -1,0 +1,53 @@
+name: release
+# A version tag builds both APKs with the owner's key and leaves them in a draft release. Publishing stays a manual step.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+env:
+  FLUTTER: '3.47.2'
+  # Certificate of every release since 1.0.8. Another key would force people to uninstall.
+  CERT: 6219c2c4aba9b48d64bb5c1aa5073b0f8deb6c1ccb7f495e527e33a3e43cf430
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.FETCHY_KEYSTORE }}
+        run: |
+          [ -n "$KEYSTORE" ] || { echo '::error::The FETCHY_KEYSTORE secret is not set'; exit 1; }
+          # Gradle otherwise finds the runner's own key through XDG_CONFIG_HOME.
+          echo "ANDROID_USER_HOME=$RUNNER_TEMP/android-user" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/android-user"
+          printf %s "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/android-user/debug.keystore"
+          keytool -list -v -keystore "$RUNNER_TEMP/android-user/debug.keystore" -storepass android 2>/dev/null | grep SHA256: | tr -d ': ' | tr A-F a-f | grep -q "$CERT" ||
+            { echo '::error::FETCHY_KEYSTORE is not the key of the earlier releases'; exit 1; }
+      - name: Flutter and NDK
+        run: |
+          curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_$FLUTTER-stable.tar.xz" | tar xJ -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          yes 2>/dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' >/dev/null || true
+      - run: flutter pub get
+      - run: flutter analyze && flutter test
+      - run: flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
+      - run: cd android && ./gradlew -q :app:testReleaseUnitTest
+      - name: Check and name the files
+        run: |
+          version=$(sed -n 's/^version: \(.*\)+.*/\1/p' pubspec.yaml)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::The tag does not match version $version"; exit 1; }
+          mkdir out
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk out/Fetchy-arm64.apk
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk out/Fetchy-x86_64.apk
+          signer="$(ls -d "$ANDROID_HOME"/build-tools/* | tail -n 1)/apksigner"
+          for apk in out/*.apk; do "$signer" verify --print-certs "$apk" | grep -q "SHA-256 digest: $CERT" || { echo "::error::$apk has another signature"; exit 1; }; done
+          (cd out && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --draft --title "Fetchy ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md"

@@ -46,6 +46,21 @@
 
 사진은 원본을 명시하는 게시물/API 필드에서만 가져옵니다. OG 이미지·영상 썸네일을 원본 다운로드로 사용하지 않습니다. TikTok 사진 게시물의 음악은 사진 탭에서 함께 등록되지 않습니다.
 
+## 2.0.0에서 추가한 글
+
+[fetchy_posts.py](../android/app/src/main/assets/fetchy_posts.py)와 [fetchy_photos.py](../android/app/src/main/assets/fetchy_photos.py)가 처리합니다. 모두 로그인 없이 공개 글로 확인했습니다.
+
+| 플랫폼 | 추가 처리 |
+| --- | --- |
+| Threads | 글 페이지의 사진·영상·묶음 원본 |
+| Naver Blog | 올린 그대로의 사진(`blogfiles`)과 본문 영상 |
+| Naver Cafe | 전체 공개 글의 사진. 회원 공개 글은 네이버 로그인이 필요하며 확인하지 못함 |
+| Telegram | 공개 채널의 사진. 웹이 주는 크기까지만 가능 |
+| Imgur · Flickr · WordPress | 사진 원본. Flickr는 올린 사람이 허용한 가장 큰 크기 |
+| Reddit | 로그인하지 않으면 공개 임베드에서 영상·사진 원본을 읽음 |
+| Rumble | 공개 임베드의 영상 파일 |
+| X | 로그인한 계정만 볼 수 있는 글의 사진 원본 |
+
 ## 쿠키 연동 21개 저장소
 
 기존 YouTube·Instagram·TikTok·X에 Facebook·Threads·Reddit·Pinterest·Twitch·Vimeo·SoundCloud·Bilibili·Douyin·Weibo·Naver·SOOP·Kakao·VK·OK.ru·Bandcamp·Mixcloud를 추가합니다.
@@ -61,7 +76,7 @@ YouTube, Instagram, Facebook, Threads, TikTok, X, Bluesky, Reddit, Pinterest, Sn
 ## 남은 범위
 
 - Instagram의 로그인된 실제 스토리·하이라이트 저장은 별도 검증 필요.
-- Facebook 일반 사진·스토리 전용 추출, Flickr 정적 사진, Imgur 정적 사진 전용 확장은 미구현.
+- Facebook 일반 사진·스토리 전용 추출, Medium, Behance, 네이버 밴드, 카카오스토리 추출은 미구현.
 - Snapchat 스토리 주소, Telegram 비공개 메시지, Discord DM은 추가하지 않음.
 - 라이브 전용 녹화 제어, 본문·댓글 저장, DRM 처리는 미구현.
 - 1.0.8은 추출기가 제공하는 수동/자동 자막 언어를 SRT/VTT로 저장합니다. 자막이 제공되지 않는 자산에는 선택 UI를 표시하지 않습니다. 모든 플랫폼의 자막을 보장하지 않습니다.
