@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Fetchy's own colours. Blue frames the app, lime marks the one thing to press.
+/// Quiet greys for everything, and the logo's blue for the one thing to press.
 class Tone extends ThemeExtension<Tone> {
   const Tone({
     required this.dark,
@@ -11,7 +11,6 @@ class Tone extends ThemeExtension<Tone> {
     required this.muted,
     required this.line,
     required this.blue,
-    required this.dock,
     required this.bad,
     required this.badPanel,
   });
@@ -24,40 +23,35 @@ class Tone extends ThemeExtension<Tone> {
   final Color muted;
   final Color line;
   final Color blue;
-  final Color dock;
   final Color bad;
   final Color badPanel;
 
-  static const lime = Color(0xffd6ea33);
-  static const onLime = Color(0xff1a2300);
-  static const hello = Color(0xff1b48c4);
-  static const pink = Color(0xffe85a9b);
+  /// Filled buttons and switches, with white on top, by day and by night.
+  static const main = Color(0xff0b63f0);
 
   static const day = Tone(
     dark: false,
     ground: Color(0xffffffff),
-    panel: Color(0xfff3f4f0),
-    panel2: Color(0xffe8eae4),
-    ink: Color(0xff15171a),
-    muted: Color(0xff5f656a),
-    line: Color(0xffe2e4de),
-    blue: Color(0xff1d4ed8),
-    dock: Color(0xff1d4ed8),
-    bad: Color(0xffc93325),
-    badPanel: Color(0xfffdebe8),
+    panel: Color(0xfff6f7f8),
+    panel2: Color(0xffeceef0),
+    ink: Color(0xff16181b),
+    muted: Color(0xff666c73),
+    line: Color(0xffe9ebed),
+    blue: main,
+    bad: Color(0xffcc3a2e),
+    badPanel: Color(0xfffcf1f0),
   );
   static const night = Tone(
     dark: true,
-    ground: Color(0xff131518),
-    panel: Color(0xff1e2125),
-    panel2: Color(0xff2a2e33),
-    ink: Color(0xfff3f4f1),
-    muted: Color(0xffa3a9ae),
-    line: Color(0xff2e3237),
-    blue: Color(0xff8fb0ff),
-    dock: Color(0xff1a3da8),
+    ground: Color(0xff101113),
+    panel: Color(0xff1a1c1f),
+    panel2: Color(0xff27292d),
+    ink: Color(0xfff1f2f4),
+    muted: Color(0xff9ba1a8),
+    line: Color(0xff282b2f),
+    blue: Color(0xff7fb0ff),
     bad: Color(0xffff8f80),
-    badPanel: Color(0xff3a1f1c),
+    badPanel: Color(0xff2a1c1b),
   );
 
   static Tone of(BuildContext context) =>
@@ -75,15 +69,15 @@ ThemeData fetchyTheme(Brightness brightness) {
   final tone = dark ? Tone.night : Tone.day;
   final scheme =
       ColorScheme.fromSeed(
-        seedColor: Tone.day.blue,
+        seedColor: Tone.main,
         brightness: brightness,
       ).copyWith(
         primary: tone.blue,
         onPrimary: dark ? const Color(0xff0c1f52) : Colors.white,
-        primaryContainer: tone.dock,
+        primaryContainer: Tone.main,
         onPrimaryContainer: Colors.white,
-        secondary: Tone.lime,
-        onSecondary: Tone.onLime,
+        secondary: Tone.main,
+        onSecondary: Colors.white,
         error: tone.bad,
         errorContainer: tone.badPanel,
         surface: tone.ground,
@@ -118,7 +112,7 @@ ThemeData fetchyTheme(Brightness brightness) {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: tone.blue, width: 2),
+        borderSide: BorderSide(color: tone.blue, width: 1.5),
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
     ),
@@ -126,8 +120,9 @@ ThemeData fetchyTheme(Brightness brightness) {
       style: FilledButton.styleFrom(
         minimumSize: const Size.fromHeight(52),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        elevation: 0,
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -137,7 +132,7 @@ ThemeData fetchyTheme(Brightness brightness) {
         padding: const EdgeInsets.symmetric(horizontal: 8),
         textStyle: base.textTheme.labelLarge?.copyWith(
           fontSize: 14,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w600,
         ),
       ),
     ),
@@ -147,24 +142,24 @@ ThemeData fetchyTheme(Brightness brightness) {
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: tone.ground,
       surfaceTintColor: Colors.transparent,
-      modalBarrierColor: Colors.black.withValues(alpha: .6),
+      modalBarrierColor: Colors.black.withValues(alpha: .4),
       clipBehavior: Clip.antiAlias,
       constraints: const BoxConstraints(maxWidth: 600),
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: tone.ink,
-      actionTextColor: dark ? const Color(0xff1d3fb0) : Tone.lime,
+      actionTextColor: dark ? Tone.main : Tone.night.blue,
       contentTextStyle: TextStyle(
         color: tone.ground,
         fontSize: 14,
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w500,
         height: 1.4,
       ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       insetPadding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(

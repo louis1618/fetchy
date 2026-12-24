@@ -79,8 +79,8 @@ extension _Folders on _FetchyAppState {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
                       letterSpacing: -.3,
                     ),
                   ),
@@ -104,8 +104,7 @@ extension _Folders on _FetchyAppState {
             key: PageStorageKey('folder:$browseFolder'),
             slivers: [
               if (children) ...folderCards(context, browseFolder),
-              if (inside.isNotEmpty)
-                grid(files: inside, within: inside, lead: inside.length > 2),
+              if (inside.isNotEmpty) grid(files: inside, within: inside),
               if (inside.isEmpty && !children)
                 const SliverToBoxAdapter(
                   child: Nothing(
@@ -157,7 +156,7 @@ extension _Folders on _FetchyAppState {
                 crossAxisCount: columns,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 16,
-                mainAxisExtent: width / 1.22 + 18 + text,
+                mainAxisExtent: width / 1.25 + 8 + text,
               ),
               itemCount: list.length,
               itemBuilder: (context, i) => folderCard(context, list[i]),
@@ -192,21 +191,15 @@ extension _Folders on _FetchyAppState {
     final inside = files.where((f) => all.contains(f['folderId'])).toList()
       ..sort((a, b) => savedAt(b).compareTo(savedAt(a)));
     Widget cell(int i) {
-      if (i < inside.length) wantDetails(inside[i]);
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: i < inside.length
-            ? MediaCover(
-                source: coverOf(detailFor(inside[i])),
-                icon: fileIcon(inside[i]['mime']),
-              )
-            : const ColoredBox(
-                color: Color(0x40ffffff),
-                child: SizedBox.expand(),
-              ),
+      if (i >= inside.length) return const SizedBox.expand();
+      wantDetails(inside[i]);
+      return MediaCover(
+        source: coverOf(detailFor(inside[i])),
+        icon: fileIcon(inside[i]['mime']),
       );
     }
 
+    final own = folder['platform'] == null;
     return Semantics(
       container: true,
       child: InkWell(
@@ -217,45 +210,65 @@ extension _Folders on _FetchyAppState {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: CustomPaint(
-                painter: _FolderPainter(folderColor(folder)),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 20, 10, 10),
-                  child: Row(
-                    spacing: 4,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(flex: 8, child: cell(0)),
-                      Expanded(
-                        flex: 5,
-                        child: Column(
-                          spacing: 4,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: ColoredBox(
+                  color: tone.panel,
+                  child: inside.isEmpty
+                      ? Icon(Icons.folder_outlined, size: 32, color: tone.muted)
+                      : Row(
+                          spacing: 2,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(child: cell(1)),
-                            Expanded(child: cell(2)),
+                            Expanded(flex: 2, child: cell(0)),
+                            if (inside.length > 1)
+                              Expanded(
+                                child: Column(
+                                  spacing: 2,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Expanded(child: cell(1)),
+                                    if (inside.length > 2)
+                                      Expanded(child: cell(2)),
+                                  ],
+                                ),
+                              ),
                           ],
                         ),
-                      ),
-                    ],
-                  ),
                 ),
               ),
             ),
+            const SizedBox(height: 8),
             Row(
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        '${folder['favorite'] == true ? '★ ' : ''}${folder['name']}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      Row(
+                        spacing: 5,
+                        children: [
+                          if (own) Drop(width: 9, color: folderColor(folder)),
+                          Flexible(
+                            child: Text(
+                              '${folder['name']}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                height: 1.35,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (folder['favorite'] == true)
+                            Icon(
+                              Icons.star_rounded,
+                              size: 15,
+                              color: tone.muted,
+                            ),
+                        ],
                       ),
                       Text(
                         '${inside.length}개',
@@ -410,41 +423,6 @@ extension _Folders on _FetchyAppState {
   }
 }
 
-class _FolderPainter extends CustomPainter {
-  const _FolderPainter(this.color);
-  final Color color;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = color;
-    canvas.drawRRect(
-      RRect.fromLTRBAndCorners(
-        0,
-        0,
-        size.width * .44,
-        24,
-        topLeft: const Radius.circular(9),
-        topRight: const Radius.circular(9),
-      ),
-      paint,
-    );
-    canvas.drawRRect(
-      RRect.fromLTRBAndCorners(
-        0,
-        10,
-        size.width,
-        size.height,
-        topRight: const Radius.circular(16),
-        bottomLeft: const Radius.circular(16),
-        bottomRight: const Radius.circular(16),
-      ),
-      paint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_FolderPainter old) => old.color != color;
-}
-
 class _FolderSheet extends StatefulWidget {
   const _FolderSheet({required this.create, this.note});
   final Future<String?> Function(String name, int color) create;
@@ -483,7 +461,7 @@ class _FolderSheetState extends State<_FolderSheet> {
       Btn(
         saving ? '만드는 중' : '만들기',
         saving || name.text.trim().isEmpty ? null : done,
-        look: Look.blue,
+        look: Look.main,
       ),
     ],
     children: [

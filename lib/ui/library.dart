@@ -48,38 +48,42 @@ extension _Library on _FetchyAppState {
     );
   }
 
-  Widget hello(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
-    value: SystemUiOverlayStyle.light,
-    child: Scaffold(
-      backgroundColor: Tone.hello,
+  Widget hello(BuildContext context) {
+    final tone = Tone.of(context);
+    return Scaffold(
       body: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Expanded(child: HelloArt()),
+            const Expanded(
+              child: Center(child: FittedBox(child: DropArt(size: 240))),
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const FetchyMark(),
-                  const SizedBox(height: 18),
+                  const FetchyMark(size: 52),
+                  const SizedBox(height: 20),
                   const Text(
                     '링크만 넣으면\n내 폰에 저장돼요',
                     style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 38,
-                      height: 1.16,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -1.4,
+                      fontSize: 30,
+                      height: 1.28,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -.9,
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  const Text(
+                  const SizedBox(height: 10),
+                  Text(
                     '영상, 사진, 소리를 원본 그대로 받아요.',
-                    style: TextStyle(color: Color(0xffe6edff), fontSize: 16),
+                    style: TextStyle(
+                      color: tone.muted,
+                      fontSize: 16,
+                      height: 1.45,
+                    ),
                   ),
-                  const SizedBox(height: 26),
+                  const SizedBox(height: 32),
                   Btn('시작하기', () async {
                     if (await mutate('settingsSet', {
                       'key': 'onboarded',
@@ -87,15 +91,15 @@ extension _Library on _FetchyAppState {
                     })) {
                       await offerCopied();
                     }
-                  }, look: Look.lime),
+                  }, look: Look.main),
                 ],
               ),
             ),
           ],
         ),
       ),
-    ),
-  );
+    );
+  }
 
   // -------------------------------------------------------------------- dock
 
@@ -103,72 +107,70 @@ extension _Library on _FetchyAppState {
     final tone = Tone.of(context);
     // While a link waits above, its own button is the one to press.
     final quiet = tab == 0 && stage != Stage.idle && stage != Stage.saved;
-    final alert = loginAlerts > 0;
     Widget place(String label, IconData icon, int index, {bool mark = false}) {
       final on = tab == index;
       return Semantics(
         selected: on,
         button: true,
-        child: Material(
-          color: on ? Colors.white.withValues(alpha: .15) : Colors.transparent,
-          borderRadius: BorderRadius.circular(14),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: () {
-              if (tab == index && index == 0 && libraryScroll.hasClients) {
-                libraryScroll.animateTo(
-                  0,
-                  duration: const Duration(milliseconds: 250),
-                  curve: Curves.easeOut,
-                );
-              }
-              redraw(() {
-                if (tab == index) browseFolder = '';
-                tab = index;
-              });
-            },
-            child: SizedBox(
-              width: 62,
-              height: 54,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Badge(
-                    isLabelVisible: mark,
-                    label: const Text(
-                      '!',
-                      style: TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    backgroundColor: Tone.lime,
-                    textColor: Tone.onLime,
-                    child: Icon(icon, size: 24, color: Colors.white),
+        child: InkResponse(
+          radius: 36,
+          onTap: () {
+            if (tab == index && index == 0 && libraryScroll.hasClients) {
+              libraryScroll.animateTo(
+                0,
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeOut,
+              );
+            }
+            redraw(() {
+              if (tab == index) browseFolder = '';
+              tab = index;
+            });
+          },
+          child: SizedBox(
+            width: 64,
+            height: 52,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Badge(
+                  isLabelVisible: mark,
+                  smallSize: 7,
+                  backgroundColor: tone.bad,
+                  child: Icon(
+                    icon,
+                    size: 24,
+                    color: on ? tone.ink : tone.muted,
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    label,
-                    textScaler: TextScaler.noScaling,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.1,
-                      fontWeight: FontWeight.w600,
-                      color: on ? Colors.white : const Color(0xffdbe5ff),
-                    ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  textScaler: TextScaler.noScaling,
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 1.2,
+                    fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+                    color: on ? tone.ink : tone.muted,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
       );
     }
 
-    final front = quiet ? Colors.white : Tone.onLime;
+    final front = quiet ? tone.ink : Colors.white;
     return Material(
-      color: tone.dock,
+      color: tone.ground,
+      shape: Border(top: BorderSide(color: tone.line)),
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle(
-          systemNavigationBarColor: tone.dock,
-          systemNavigationBarIconBrightness: Brightness.light,
+          systemNavigationBarColor: tone.ground,
+          systemNavigationBarIconBrightness: tone.dark
+              ? Brightness.light
+              : Brightness.dark,
           systemNavigationBarContrastEnforced: false,
         ),
         child: SafeArea(
@@ -178,20 +180,18 @@ extension _Library on _FetchyAppState {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 640),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 12, 10, 12),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
                 child: Row(
-                  spacing: 6,
+                  spacing: 8,
                   children: [
                     place('보관함', Icons.grid_view_rounded, 0),
                     Expanded(
                       child: Material(
-                        color: quiet
-                            ? Colors.white.withValues(alpha: .15)
-                            : Tone.lime,
-                        borderRadius: BorderRadius.circular(28),
+                        color: quiet ? tone.panel2 : Tone.main,
+                        borderRadius: BorderRadius.circular(25),
                         clipBehavior: Clip.antiAlias,
                         child: SizedBox(
-                          height: 56,
+                          height: 50,
                           child: Row(
                             children: [
                               Expanded(
@@ -200,47 +200,33 @@ extension _Library on _FetchyAppState {
                                   child: InkWell(
                                     onTap: paste,
                                     child: Padding(
-                                      padding: const EdgeInsets.only(left: 8),
+                                      padding: const EdgeInsets.only(left: 18),
                                       child: FittedBox(
                                         fit: BoxFit.scaleDown,
-                                        child: Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            Icon(
-                                              Icons.link_rounded,
-                                              color: front,
-                                            ),
-                                            const SizedBox(width: 9),
-                                            Text(
-                                              '링크 붙여넣기',
-                                              style: TextStyle(
-                                                fontSize: 16,
-                                                fontWeight: FontWeight.w800,
-                                                letterSpacing: -.3,
-                                                color: front,
-                                              ),
-                                            ),
-                                          ],
+                                        child: Text(
+                                          '링크 붙여넣기',
+                                          style: TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w600,
+                                            letterSpacing: -.2,
+                                            color: front,
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                              Container(
-                                width: 1.5,
-                                color: front.withValues(alpha: .18),
-                              ),
                               SizedBox(
-                                width: 50,
-                                height: 56,
+                                width: 48,
+                                height: 50,
                                 child: IconButton(
                                   tooltip: '링크 직접 입력, 최근 링크',
                                   onPressed: typeLink,
                                   icon: Icon(
                                     Icons.keyboard_outlined,
-                                    color: front,
+                                    size: 21,
+                                    color: front.withValues(alpha: .85),
                                   ),
                                 ),
                               ),
@@ -249,7 +235,12 @@ extension _Library on _FetchyAppState {
                         ),
                       ),
                     ),
-                    place('로그인', Icons.person_outline_rounded, 1, mark: alert),
+                    place(
+                      '로그인',
+                      Icons.person_outline_rounded,
+                      1,
+                      mark: loginAlerts > 0,
+                    ),
                   ],
                 ),
               ),
@@ -312,11 +303,11 @@ extension _Library on _FetchyAppState {
             child: Text(
               label,
               style: TextStyle(
-                fontSize: 26,
-                letterSpacing: -.9,
+                fontSize: 24,
+                letterSpacing: -.7,
                 fontWeight: byFolder == folder
-                    ? FontWeight.w800
-                    : FontWeight.w600,
+                    ? FontWeight.w700
+                    : FontWeight.w500,
                 color: byFolder == folder ? tone.ink : tone.muted,
               ),
             ),
@@ -339,7 +330,7 @@ extension _Library on _FetchyAppState {
                   child: Row(
                     children: [
                       view('보관함', false),
-                      const SizedBox(width: 16),
+                      const SizedBox(width: 14),
                       view('폴더', true),
                     ],
                   ),
@@ -357,7 +348,7 @@ extension _Library on _FetchyAppState {
                 onPressed: openHistory,
                 icon: Badge(
                   isLabelVisible: failed.isNotEmpty,
-                  smallSize: 9,
+                  smallSize: 7,
                   backgroundColor: tone.bad,
                   child: const Icon(Icons.schedule_rounded),
                 ),
@@ -416,13 +407,14 @@ extension _Library on _FetchyAppState {
                 if (byFolder)
                   ...folderCards(context, '')
                 else ...[
-                  SliverToBoxAdapter(
-                    child: Chips(
-                      _filters,
-                      filter,
-                      (value) => redraw(() => filter = value),
+                  if (files.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: Chips(
+                        _filters,
+                        filter,
+                        (value) => redraw(() => filter = value),
+                      ),
                     ),
-                  ),
                   ...libraryGrid(context),
                 ],
                 const SliverToBoxAdapter(child: SizedBox(height: 24)),
@@ -465,7 +457,7 @@ extension _Library on _FetchyAppState {
       child: Semantics(
         button: true,
         child: Material(
-          color: tone.badPanel,
+          color: tone.panel,
           borderRadius: BorderRadius.circular(16),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -475,7 +467,7 @@ extension _Library on _FetchyAppState {
               child: Row(
                 spacing: 12,
                 children: [
-                  Icon(Icons.warning_amber_rounded, color: tone.bad),
+                  Icon(Icons.error_outline_rounded, color: tone.bad, size: 22),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -484,12 +476,16 @@ extension _Library on _FetchyAppState {
                           title,
                           style: const TextStyle(
                             fontSize: 15,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                         Text(
                           detail,
-                          style: const TextStyle(fontSize: 13, height: 1.4),
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.4,
+                            color: tone.muted,
+                          ),
                         ),
                       ],
                     ),
@@ -498,8 +494,8 @@ extension _Library on _FetchyAppState {
                     action,
                     style: TextStyle(
                       fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: tone.bad,
+                      fontWeight: FontWeight.w600,
+                      color: tone.blue,
                     ),
                   ),
                 ],
@@ -577,9 +573,6 @@ extension _Library on _FetchyAppState {
           jobs: index == 0 ? running : const [],
           files: day.value,
           within: list,
-          lead: index == 0 && running.isNotEmpty
-              ? running.length != 2
-              : day.value.length > 2 && stage == Stage.idle,
         ),
       ],
     ];
@@ -589,36 +582,29 @@ extension _Library on _FetchyAppState {
     List<Map<String, dynamic>> jobs = const [],
     required List<Map<String, dynamic>> files,
     required List<Map<String, dynamic>> within,
-    required bool lead,
-  }) => SliverLayoutBuilder(
-    builder: (context, box) => SliverGrid.builder(
-      gridDelegate: _LeadGrid(
-        columns: (box.crossAxisExtent / 150).floor().clamp(3, 6),
-        lead: lead,
+  }) => SliverPadding(
+    padding: const EdgeInsets.symmetric(horizontal: 20),
+    sliver: SliverGrid.builder(
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 150,
+        mainAxisSpacing: 5,
+        crossAxisSpacing: 5,
       ),
       itemCount: jobs.length + files.length,
-      itemBuilder: (context, i) => i < jobs.length
-          ? jobTile(context, jobs[i], big: lead && i == 0)
-          : fileTile(context, files[i - jobs.length], within),
+      itemBuilder: (context, i) => ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: i < jobs.length
+            ? jobTile(context, jobs[i])
+            : fileTile(context, files[i - jobs.length], within),
+      ),
     ),
   );
 
-  Widget emptyLibrary(BuildContext context) => Column(
+  Widget emptyLibrary(BuildContext context) => const Column(
     children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(24),
-          child: const AspectRatio(
-            aspectRatio: 1.2,
-            child: HelloArt(wide: true),
-          ),
-        ),
-      ),
-      const Nothing(
-        '첫 링크를 넣어 보세요',
-        '링크를 복사하고 Fetchy를 열면\n바로 저장할 수 있게 준비돼 있어요.',
-      ),
+      SizedBox(height: 36),
+      DropArt(size: 176),
+      Nothing('첫 링크를 넣어 보세요', '링크를 복사하고 Fetchy를 열면\n바로 저장할 수 있게 준비돼 있어요.'),
     ],
   );
 
@@ -660,44 +646,37 @@ extension _Library on _FetchyAppState {
           fit: StackFit.expand,
           children: [
             MediaCover(source: coverOf(data), icon: fileIcon(data['mime'])),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: TileFoot(
+                service: from,
+                text: duration,
+                plain: coverOf(data) == null,
+              ),
+            ),
             if (data['favorite'] == true)
               const Positioned(
-                left: 6,
+                right: 6,
                 top: 6,
                 child: Icon(
                   Icons.star_rounded,
                   color: Colors.white,
-                  size: 20,
-                  shadows: [Shadow(color: Colors.black87, blurRadius: 4)],
+                  size: 18,
+                  shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
                 ),
               ),
-            if (duration.isNotEmpty)
-              Positioned(right: 6, top: 6, child: _TimeTag(duration)),
             if (data['missing'] == true)
-              const Center(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Color(0xb3000000),
-                    borderRadius: BorderRadius.all(Radius.circular(12)),
-                  ),
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                    child: Text(
-                      '파일이 없어요',
-                      style: TextStyle(color: Colors.white, fontSize: 12),
-                    ),
+              const ColoredBox(
+                color: Color(0x99000000),
+                child: Center(
+                  child: Text(
+                    '파일이 없어요',
+                    style: TextStyle(color: Colors.white, fontSize: 12),
                   ),
                 ),
               ),
-            Positioned(
-              left: 5,
-              right: 5,
-              bottom: 5,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: SourceBadge(from, glyphOf(data['mime'])),
-              ),
-            ),
           ],
         ),
       ),
@@ -761,14 +740,9 @@ extension _Library on _FetchyAppState {
   String? jobCover(Map<String, dynamic> job) =>
       asMap(job['asset'])['thumbnail']?.toString();
 
-  Widget jobTile(
-    BuildContext context,
-    Map<String, dynamic> job, {
-    bool big = false,
-  }) {
+  Widget jobTile(BuildContext context, Map<String, dynamic> job) {
     final tone = Tone.of(context);
     final from = serviceOf(job['platform'], job['sourceUrl']);
-    final glyph = glyphOf(job['kind']);
     final waiting = job['state'] == 'queued';
     final label = jobLabel(job);
     final cover = MediaCover(
@@ -796,7 +770,7 @@ extension _Library on _FetchyAppState {
                 clipBehavior: Clip.hardEdge,
                 children: [
                   Opacity(
-                    opacity: .3,
+                    opacity: .35,
                     child: ColorFiltered(
                       colorFilter: const ColorFilter.matrix([
                         .2126, .7152, .0722, 0, 0, //
@@ -808,64 +782,27 @@ extension _Library on _FetchyAppState {
                     ),
                   ),
                   RisingClip(share: share, child: cover),
-                  if (!waiting)
+                  if (!waiting) ...[
                     Positioned(
                       left: 0,
                       right: 0,
                       bottom: box.maxHeight * share - 8,
                       height: 16,
                       child: WaveLine(
-                        color: from.deep && tone.dark
-                            ? const Color(0xfff3f4f1)
-                            : from.color,
+                        color: Colors.white,
                         moving: job['state'] != 'paused',
                       ),
                     ),
-                  if (waiting)
-                    Center(
-                      child: Drop(from, glyph: glyph, width: big ? 58 : 36),
-                    )
-                  else
                     _FallingDrop(
                       key: ValueKey('fall-${job['id']}'),
-                      child: Drop(from, glyph: glyph, width: big ? 58 : 36),
+                      child: const Drop(color: Colors.white, width: 18),
                     ),
+                  ],
                   Positioned(
-                    left: 8,
-                    top: 8,
-                    right: 8,
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: tone.ground,
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        child: Text(
-                          label,
-                          maxLines: 2,
-                          style: TextStyle(
-                            fontSize: big ? 20 : 14,
-                            height: 1.25,
-                            letterSpacing: -.3,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: 5,
-                    right: 5,
-                    bottom: 5,
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: SourceBadge(from, glyph),
-                    ),
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: TileFoot(service: from, text: label, strong: true),
                   ),
                 ],
               ),
@@ -882,10 +819,10 @@ class _TimeTag extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
     decoration: BoxDecoration(
-      color: const Color(0xaa000000),
-      borderRadius: BorderRadius.circular(7),
+      color: const Color(0x99000000),
+      borderRadius: BorderRadius.circular(6),
     ),
     child: Text(
       text,
@@ -950,78 +887,6 @@ class _FallingDropState extends State<_FallingDrop>
   );
 }
 
-/// Square cells; the first one can take two by two.
-class _LeadGrid extends SliverGridDelegate {
-  const _LeadGrid({required this.columns, required this.lead});
-  final int columns;
-  final bool lead;
-  @override
-  SliverGridLayout getLayout(SliverConstraints constraints) =>
-      _LeadGridLayout(columns, lead, constraints.crossAxisExtent);
-  @override
-  bool shouldRelayout(_LeadGrid old) =>
-      old.columns != columns || old.lead != lead;
-}
-
-class _LeadGridLayout extends SliverGridLayout {
-  const _LeadGridLayout(this.columns, this.lead, this.width);
-  final int columns;
-  final bool lead;
-  final double width;
-  static const gap = 3.0;
-
-  double get cell => (width - gap * (columns - 1)) / columns;
-  double get step => cell + gap;
-
-  /// Cells the big first tile adds to the count before every later item.
-  (int, int) place(int index) {
-    if (!lead) return (index ~/ columns, index % columns);
-    if (index == 0) return (0, 0);
-    final beside = columns - 2;
-    if (index <= beside * 2) {
-      return ((index - 1) ~/ beside, 2 + (index - 1) % beside);
-    }
-    final rest = index - 1 - beside * 2;
-    return (2 + rest ~/ columns, rest % columns);
-  }
-
-  @override
-  double computeMaxScrollOffset(int childCount) {
-    if (childCount == 0) return 0;
-    var rows = place(childCount - 1).$1 + 1;
-    if (lead) rows = math.max(rows, 2);
-    return rows * step - gap;
-  }
-
-  @override
-  SliverGridGeometry getGeometryForChildIndex(int index) {
-    final (row, column) = place(index);
-    final size = lead && index == 0 ? cell * 2 + gap : cell;
-    return SliverGridGeometry(
-      scrollOffset: row * step,
-      crossAxisOffset: column * step,
-      mainAxisExtent: size,
-      crossAxisExtent: size,
-    );
-  }
-
-  int firstOf(int row) {
-    if (!lead) return row * columns;
-    if (row <= 1) return 0;
-    return 1 + (columns - 2) * 2 + (row - 2) * columns;
-  }
-
-  @override
-  int getMinChildIndexForScrollOffset(double scrollOffset) =>
-      firstOf(math.max(0, (scrollOffset / step).floor()));
-
-  @override
-  int getMaxChildIndexForScrollOffset(double scrollOffset) {
-    final row = math.max(0, (scrollOffset / step).ceil());
-    return math.max(0, firstOf(lead ? math.max(row, 2) : row) - 1);
-  }
-}
-
 class _LinkSheet extends StatefulWidget {
   const _LinkSheet({required this.recent});
   final List<Map<String, dynamic>> recent;
@@ -1046,7 +911,7 @@ class _LinkSheetState extends State<_LinkSheet> {
   @override
   Widget build(BuildContext context) => SheetFrame(
     title: '링크 넣기',
-    footer: [Btn('확인하기', done, look: Look.lime)],
+    footer: [Btn('확인하기', done, look: Look.main)],
     children: [
       Field(
         '주소',
@@ -1063,7 +928,7 @@ class _LinkSheetState extends State<_LinkSheet> {
         padding: EdgeInsets.symmetric(vertical: 8),
         child: Text(
           '최근 링크',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
       ),
       if (widget.recent.isEmpty)

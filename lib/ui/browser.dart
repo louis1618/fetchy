@@ -335,17 +335,17 @@ class _BrowserPageState extends State<_BrowserPage> {
         ),
       ],
     );
-    if (detecting) return line(FillDrop(service), '이 글을 확인하는 중');
+    if (detecting) return line(FillDrop(), '이 글을 확인하는 중');
     if (problem case final what?) {
       return Column(
         mainAxisSize: MainAxisSize.min,
         spacing: 10,
         children: [
-          line(Drop(service, glyph: Glyph.no), what.title, what.detail),
+          line(Drop(glyph: Glyph.no), what.title, what.detail),
           Btn(
             what.fix == Fix.login ? what.action : '다시 확인',
             () => what.fix == Fix.login ? signIn() : inspect(post),
-            look: Look.blue,
+            look: Look.main,
           ),
         ],
       );
@@ -354,7 +354,7 @@ class _BrowserPageState extends State<_BrowserPage> {
       return Btn(
         '$found 저장하기',
         choose,
-        look: Look.lime,
+        look: Look.main,
         icon: Icons.arrow_downward_rounded,
       );
     }
@@ -362,7 +362,7 @@ class _BrowserPageState extends State<_BrowserPage> {
       return Btn('페이지 다시 열기', () => channel?.invokeMethod<void>('reload'));
     }
     return line(
-      Drop(service, look: DropLook.hollow, width: 20),
+      Drop(hollow: true, width: 20),
       post == null ? '글을 열면 여기에서 바로 저장할 수 있어요' : '이 글에는 저장할 것이 없어요',
     );
   }

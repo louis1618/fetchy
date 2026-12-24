@@ -63,6 +63,21 @@ extension _Accounts on _FetchyAppState {
                 .skip(4)
                 .where((s) => s.login != null && loginState(s.login) != 'none'),
           ];
+    Widget rows(List<Service> list) => Rows([
+      for (final s in list)
+        RowTile(
+          s.name,
+          leading: ServiceMark(s),
+          sub: s.login == null ? '로그인 없이 받아요' : null,
+          subWidget:
+              s.login == null ||
+                  loginState(s.login) == 'none' &&
+                      !checkingLogins.contains(s.login)
+              ? null
+              : loginLine(context, s.login!),
+          onTap: () => openService(s),
+        ),
+    ]);
     return Column(
       children: [
         Padding(
@@ -75,10 +90,10 @@ extension _Accounts on _FetchyAppState {
                   child: const Text(
                     '로그인',
                     style: TextStyle(
-                      fontSize: 26,
-                      height: 1.7,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -.9,
+                      fontSize: 24,
+                      height: 1.84,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -.7,
                     ),
                   ),
                 ),
@@ -100,39 +115,15 @@ extension _Accounts on _FetchyAppState {
                 style: TextStyle(fontSize: 13, height: 1.5, color: tone.muted),
               ),
               const SizedBox(height: 14),
-              for (var i = 0; i < main.length; i += 2)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: 8,
-                      children: [
-                        for (final s in main.skip(i).take(2))
-                          Expanded(child: accountTile(context, s)),
-                      ],
-                    ),
-                  ),
-                ),
+              rows(main),
               const Padding(
-                padding: EdgeInsets.only(top: 10, bottom: 8),
+                padding: EdgeInsets.only(top: 22, bottom: 10),
                 child: Text(
                   '다른 서비스',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                 ),
               ),
-              Rows([
-                for (final s in shown)
-                  RowTile(
-                    s.name,
-                    leading: ServiceMark(s, size: 30),
-                    sub: s.login == null ? '로그인 없이 받아요' : null,
-                    subWidget: s.login == null
-                        ? null
-                        : loginLine(context, s.login!),
-                    onTap: () => openService(s),
-                  ),
-              ]),
+              rows(shown),
               if (!allServices) ...[
                 const SizedBox(height: 8),
                 Btn(
@@ -146,37 +137,6 @@ extension _Accounts on _FetchyAppState {
       ],
     );
   }
-
-  Widget accountTile(BuildContext context, Service s) => Semantics(
-    button: true,
-    child: Material(
-      color: Tone.of(context).panel,
-      borderRadius: BorderRadius.circular(18),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => openService(s),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              ServiceMark(s),
-              const SizedBox(height: 10),
-              Text(
-                s.name,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              loginLine(context, s.login!),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
 
   /// Instagram and Pinterest open inside the app, where posts can be saved while browsing.
   Future<void> visit(Service s) async {
@@ -229,7 +189,7 @@ extension _Accounts on _FetchyAppState {
             Navigator.pop(context);
             await signIn(s, fresh: has && !broken);
           },
-          look: has && !broken ? Look.plain : Look.blue,
+          look: has && !broken ? Look.plain : Look.main,
         ),
       ],
       children: [
@@ -417,7 +377,7 @@ class _LoginSheetState extends State<_LoginSheet> {
       (context) => SheetFrame(
         title: '로그인하지 않고 나갈까요?',
         footer: [
-          Btn('계속 로그인하기', () => Navigator.pop(context, true), look: Look.blue),
+          Btn('계속 로그인하기', () => Navigator.pop(context, true), look: Look.main),
           Btn('나가기', () => Navigator.pop(context, false)),
         ],
         children: const [
@@ -458,28 +418,28 @@ class _LoginSheetState extends State<_LoginSheet> {
       _LoginStep.page => (
         '${s.name}에 로그인해 주세요',
         '로그인되면 자동으로 저장돼요',
-        Drop(s, look: DropLook.hollow),
+        Drop(hollow: true),
       ),
-      _LoginStep.checking => ('로그인됐는지 확인하고 있어요', '잠깐이면 돼요', FillDrop(s)),
+      _LoginStep.checking => ('로그인됐는지 확인하고 있어요', '잠깐이면 돼요', FillDrop()),
       _LoginStep.done => (
         '로그인을 확인했어요',
         widget.continuing ? '받던 글을 이어서 받을게요' : '이 폰에만 암호화해서 보관해요',
-        Drop(s, glyph: Glyph.ok, look: DropLook.white),
+        Drop(glyph: Glyph.ok),
       ),
       _LoginStep.missing => (
         '아직 로그인된 계정이 안 보여요',
         '로그인을 마친 뒤 다시 확인해 주세요',
-        Drop(s, glyph: Glyph.no),
+        Drop(glyph: Glyph.no),
       ),
       _LoginStep.blocked => (
         '다른 사이트로 넘어가는 로그인은 막혀 있어요',
         '${s.name} 아이디로 직접 로그인해 주세요',
-        Drop(s, glyph: Glyph.no),
+        Drop(glyph: Glyph.no),
       ),
       _LoginStep.broken => (
         '페이지를 열지 못했어요',
         '연결을 확인하고 새로고침해 주세요',
-        Drop(s, glyph: Glyph.no),
+        Drop(glyph: Glyph.no),
       ),
     };
     final done = step == _LoginStep.done;
@@ -533,11 +493,7 @@ class _LoginSheetState extends State<_LoginSheet> {
                       horizontal: 18,
                       vertical: 12,
                     ),
-                    color: done
-                        ? tone.dock
-                        : bad
-                        ? tone.badPanel
-                        : tone.panel,
+                    color: bad ? tone.badPanel : tone.panel,
                     child: Row(
                       spacing: 12,
                       children: [
@@ -550,12 +506,8 @@ class _LoginSheetState extends State<_LoginSheet> {
                                 title,
                                 style: TextStyle(
                                   fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: done
-                                      ? Colors.white
-                                      : bad
-                                      ? tone.bad
-                                      : tone.ink,
+                                  fontWeight: FontWeight.w600,
+                                  color: bad ? tone.bad : tone.ink,
                                 ),
                               ),
                               Text(
@@ -563,9 +515,7 @@ class _LoginSheetState extends State<_LoginSheet> {
                                 style: TextStyle(
                                   fontSize: 13,
                                   height: 1.4,
-                                  color: done
-                                      ? const Color(0xffdbe5ff)
-                                      : tone.muted,
+                                  color: tone.muted,
                                 ),
                               ),
                             ],
@@ -596,7 +546,7 @@ class _LoginSheetState extends State<_LoginSheet> {
                     child: Btn(
                       '완료',
                       () => Navigator.pop(context, true),
-                      look: Look.blue,
+                      look: Look.main,
                     ),
                   )
                 else if (!done && !typing)

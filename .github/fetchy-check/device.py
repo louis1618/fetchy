@@ -277,6 +277,13 @@ def logs():
     return [re.sub(r'https?://\S+', '[URL]', l)[:260] for l in keep][-25:]
 
 
+def block(host):
+    import socket
+    for address in sorted({a[4][0] for a in socket.getaddrinfo(host, 443)}):
+        table = 'ip6tables' if ':' in address else 'iptables'
+        print('block', host, sh(f'{table} -I OUTPUT -d {address} -j REJECT; {table} -S OUTPUT | grep -c REJECT').strip(), flush=True)
+
+
 def main():
     print('start', time.strftime('%X'), flush=True)
     print('device', sh('getprop ro.build.version.sdk; getprop ro.product.cpu.abi').split(), flush=True)
@@ -311,6 +318,13 @@ def main():
         print('DEV ' + json.dumps(r, ensure_ascii=False), flush=True)
         library()
         copied()
+    # Some phones cannot reach the first X lookup. The second one must save the post as well.
+    if sys.argv[2] == 'x':
+        block('api.fxtwitter.com')
+        sh('am force-stop ' + PKG); time.sleep(2)
+        r = one('x-first-lookup-blocked', 'https://x.com/i/status/1001551623938805763')
+        results.append(r)
+        print('DEV ' + json.dumps(r, ensure_ascii=False), flush=True)
     # What the app's own diagnostics recorded, already stripped of links and IDs.
     for f in records('failureLog'):
         print('FAILURE ' + json.dumps({k: v for k, v in f.items() if k != 'id'}, ensure_ascii=False), flush=True)

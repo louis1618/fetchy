@@ -75,6 +75,7 @@ YouTube, Instagram, Facebook, Threads, TikTok, X, Bluesky, Reddit, Pinterest, Sn
 
 ## 남은 범위
 
+- Instagram 스토리·하이라이트는 yt-dlp 확장이 실패하면 앱에서 로그인한 쿠키로 한 번 더 읽습니다(`Engine.analyzeStory`). 하이라이트 공유 주소 `/s/…`는 `/stories/highlights/ID/`로 바꿉니다.
 - Instagram의 로그인된 실제 스토리·하이라이트 저장은 별도 검증 필요.
 - Facebook 일반 사진·스토리 전용 추출, Medium, Behance, 네이버 밴드, 카카오스토리 추출은 미구현.
 - Snapchat 스토리 주소, Telegram 비공개 메시지, Discord DM은 추가하지 않음.

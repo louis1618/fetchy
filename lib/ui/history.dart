@@ -70,8 +70,8 @@ extension _History on _FetchyAppState {
     title: Text(
       title,
       style: TextStyle(
-        fontSize: 19,
-        fontWeight: FontWeight.w700,
+        fontSize: 18,
+        fontWeight: FontWeight.w600,
         letterSpacing: -.3,
         color: Tone.of(context).ink,
       ),
@@ -80,12 +80,12 @@ extension _History on _FetchyAppState {
   );
 
   Widget jobThumb(Map<String, dynamic> job) => SizedBox.square(
-    dimension: 58,
+    dimension: 52,
     child: MediaCover(
       source:
           fileDetails['${job['id']}']?['previewPath']?.toString() ??
           jobCover(job),
-      radius: 13,
+      radius: 10,
       icon: fileIcon(job['kind']),
     ),
   );
@@ -99,8 +99,8 @@ extension _History on _FetchyAppState {
       child: Container(
         padding: const EdgeInsets.fromLTRB(14, 14, 6, 14),
         decoration: BoxDecoration(
-          color: tone.badPanel,
-          borderRadius: BorderRadius.circular(18),
+          color: tone.panel,
+          borderRadius: BorderRadius.circular(16),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -120,15 +120,10 @@ extension _History on _FetchyAppState {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 15,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      SourceLine(
-                        from,
-                        glyphOf(job['kind']),
-                        '${from.name} · ${what.brief}',
-                        color: tone.ink,
-                      ),
+                      SubLine('${from.name} · ${what.brief}', color: tone.bad),
                     ],
                   ),
                 ),
@@ -141,11 +136,7 @@ extension _History on _FetchyAppState {
             ),
             Padding(
               padding: const EdgeInsets.only(right: 8),
-              child: Btn(
-                what.action,
-                () => fix(what, job: job),
-                look: Look.blue,
-              ),
+              child: Btn(what.action, () => fix(what, job: job)),
             ),
           ],
         ),
@@ -175,23 +166,19 @@ extension _History on _FetchyAppState {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 15,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 7),
                   LinearProgressIndicator(
                     value: _FetchyAppState.shareOf(job),
-                    minHeight: 7,
+                    minHeight: 4,
                     borderRadius: BorderRadius.circular(4),
                     backgroundColor: tone.panel2,
                     color: tone.blue,
                   ),
                   const SizedBox(height: 4),
-                  SourceLine(
-                    from,
-                    glyphOf(job['kind']),
-                    '${from.name} · ${waitText(job) ?? jobLabel(job)}',
-                  ),
+                  SubLine('${from.name} · ${waitText(job) ?? jobLabel(job)}'),
                 ],
               ),
             ),
@@ -246,12 +233,10 @@ extension _History on _FetchyAppState {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 15,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  SourceLine(
-                    from,
-                    glyphOf(job['kind']),
+                  SubLine(
                     [
                       from.name,
                       if (canceled)
@@ -407,9 +392,9 @@ extension _History on _FetchyAppState {
                   ? Btn(
                       paused ? '계속 받기' : '지금 받기',
                       () => command(job, 'resume'),
-                      look: Look.blue,
+                      look: Look.main,
                     )
-                  : Btn('잠깐 멈추기', () => command(job, 'pause'), look: Look.blue),
+                  : Btn('잠깐 멈추기', () => command(job, 'pause'), look: Look.main),
             ),
           ],
         ),
@@ -417,13 +402,11 @@ extension _History on _FetchyAppState {
       children: [
         LinearProgressIndicator(
           value: _FetchyAppState.shareOf(job),
-          minHeight: 7,
+          minHeight: 4,
           borderRadius: BorderRadius.circular(4),
         ),
         const SizedBox(height: 6),
-        SourceLine(
-          from,
-          glyphOf(job['kind']),
+        SubLine(
           [
             waitText(job) ?? jobLabel(job),
             sizeText(total),

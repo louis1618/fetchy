@@ -788,7 +788,7 @@ class _FetchyAppState extends State<FetchyApp> with WidgetsBindingObserver {
                   child: Btn(
                     yes,
                     () => Navigator.pop(context, true),
-                    look: danger ? Look.red : Look.blue,
+                    look: danger ? Look.red : Look.main,
                   ),
                 ),
               ],
@@ -851,7 +851,7 @@ class _TextSheetState extends State<TextSheet> {
   @override
   Widget build(BuildContext context) => SheetFrame(
     title: widget.title,
-    footer: [Btn(widget.action, done, look: Look.blue)],
+    footer: [Btn(widget.action, done, look: Look.main)],
     children: [
       Field(
         widget.label,

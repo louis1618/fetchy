@@ -75,12 +75,6 @@ extension _Receive on _FetchyAppState {
         service.name;
   }
 
-  Glyph get linkGlyph {
-    if (stage == Stage.ready && choices.length > 1) return Glyph.image;
-    final asset = choices.firstOrNull;
-    return asset == null ? Glyph.none : glyphOf(kindOf(asset));
-  }
-
   String get linkTitle =>
       '${analysis?['title'] ?? preview?['title'] ?? service.name}'.trim();
 
@@ -122,10 +116,10 @@ extension _Receive on _FetchyAppState {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 17,
+                      fontSize: 16,
                       height: 1.35,
-                      letterSpacing: -.3,
-                      fontWeight: FontWeight.w700,
+                      letterSpacing: -.2,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   Text(
@@ -154,11 +148,11 @@ extension _Receive on _FetchyAppState {
         top(
           preview?['title']?.toString() ?? '${service.name}에서 확인하는 중',
           checkingText,
-          FillDrop(service),
+          FillDrop(),
         ),
         SizedBox(
           height: 96,
-          child: cover(preview?['thumbnail']?.toString(), radius: 16),
+          child: cover(preview?['thumbnail']?.toString(), radius: 12),
         ),
         if (slow) Btn('원본 열기', () => openSite(link)),
       ],
@@ -166,13 +160,13 @@ extension _Receive on _FetchyAppState {
         top(
           problem!.title,
           '${service.name} · $linkHost',
-          Drop(service, glyph: Glyph.no),
+          Drop(glyph: Glyph.no),
         ),
         Text(
           problem!.detail,
           style: TextStyle(fontSize: 15, height: 1.45, color: tone.muted),
         ),
-        Btn(problem!.action, () => fix(problem!), look: Look.blue),
+        Btn(problem!.action, () => fix(problem!), look: Look.main),
         if (problem!.fix != Fix.original)
           Center(
             child: TextButton(
@@ -187,11 +181,11 @@ extension _Receive on _FetchyAppState {
             '방금 복사한 링크예요',
             style: TextStyle(
               fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: tone.blue,
+              fontWeight: FontWeight.w500,
+              color: tone.muted,
             ),
           ),
-        top(linkTitle, linkSub, Drop(service, glyph: linkGlyph)),
+        top(linkTitle, linkSub, ServiceMark(service)),
         strip(context),
         InkWell(
           onTap: openReceive,
@@ -214,7 +208,7 @@ extension _Receive on _FetchyAppState {
                   '바꾸기',
                   style: TextStyle(
                     fontSize: 14,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     color: tone.blue,
                   ),
                 ),
@@ -225,12 +219,7 @@ extension _Receive on _FetchyAppState {
         saveButton(context),
       ],
       _ => [
-        top(
-          linkTitle,
-          service.name,
-          Drop(service, glyph: linkGlyph),
-          close: false,
-        ),
+        top(linkTitle, service.name, ServiceMark(service), close: false),
         saveButton(context),
       ],
     };
@@ -242,7 +231,7 @@ extension _Receive on _FetchyAppState {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: tone.panel,
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(20),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -276,11 +265,11 @@ extension _Receive on _FetchyAppState {
       child: GestureDetector(
         onTap: openReceive,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(12),
           child: SizedBox(
             height: row.length == 1 ? 150 : 96,
             child: Row(
-              spacing: 4,
+              spacing: 3,
               children: [
                 for (final (i, asset) in row.indexed)
                   Expanded(
@@ -308,7 +297,7 @@ extension _Receive on _FetchyAppState {
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 18,
-                                    fontWeight: FontWeight.w800,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ),
@@ -357,7 +346,7 @@ extension _Receive on _FetchyAppState {
           ? '받을 것을 골라 주세요'
           : '${count > 1 ? '$count개 ' : ''}저장하기${size.isEmpty ? '' : ' · $size'}',
       count == 0 ? null : save,
-      look: Look.lime,
+      look: Look.main,
     );
   }
 
@@ -386,13 +375,13 @@ extension _Receive on _FetchyAppState {
           title: preview?['title']?.toString() ?? '${service.name}에서 확인하는 중',
           titleSize: 17,
           sub: checkingText,
-          leading: FillDrop(service),
+          leading: FillDrop(),
           onClose: onClose,
           footer: [if (slow) Btn('원본 열기', () => openSite(link))],
           children: [
             AspectRatio(
               aspectRatio: 16 / 9,
-              child: cover(preview?['thumbnail']?.toString(), radius: 18),
+              child: cover(preview?['thumbnail']?.toString(), radius: 14),
             ),
           ],
         );
@@ -401,10 +390,10 @@ extension _Receive on _FetchyAppState {
           title: problem!.title,
           titleSize: 17,
           sub: '${service.name} · $linkHost',
-          leading: Drop(service, glyph: Glyph.no),
+          leading: Drop(glyph: Glyph.no),
           onClose: onClose,
           footer: [
-            Btn(problem!.action, () => fix(problem!), look: Look.blue),
+            Btn(problem!.action, () => fix(problem!), look: Look.main),
             if (problem!.fix != Fix.original)
               Btn('원본 열기', () => openSite(link)),
           ],
@@ -420,7 +409,7 @@ extension _Receive on _FetchyAppState {
           title: linkTitle,
           titleSize: 17,
           sub: stage == Stage.saving ? '창을 닫아도 계속 받아요' : service.name,
-          leading: Drop(service, glyph: linkGlyph),
+          leading: ServiceMark(service),
           onClose: onClose,
           footer: [
             saveButton(context),
@@ -438,7 +427,7 @@ extension _Receive on _FetchyAppState {
           title: linkTitle,
           titleSize: 17,
           sub: linkSub,
-          leading: Drop(service, glyph: linkGlyph),
+          leading: ServiceMark(service),
           onClose: onClose,
           footer: [saveButton(context)],
           children: choosing(context),
@@ -466,7 +455,7 @@ extension _Receive on _FetchyAppState {
               cover(
                 assets.first['thumbnail']?.toString() ??
                     preview?['thumbnail']?.toString(),
-                radius: 18,
+                radius: 14,
               ),
               if (durationLabel(assets.first['duration']).isNotEmpty)
                 Positioned(
@@ -631,56 +620,46 @@ extension _Receive on _FetchyAppState {
       onTap: kind == null ? null : () => toggle(asset),
       child: GestureDetector(
         onTap: kind == null ? null : () => toggle(asset),
-        child: Container(
-          padding: EdgeInsets.all(on ? 4 : 0),
-          decoration: BoxDecoration(
-            color: on ? Tone.lime : null,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Opacity(
-                opacity: on ? 1 : .45,
-                child: MediaCover(
-                  source: asset['thumbnail']?.toString(),
-                  radius: on ? 11 : 14,
-                  icon: fileIcon(kind ?? 'audio'),
-                ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Opacity(
+              opacity: on ? 1 : .45,
+              child: MediaCover(
+                source: asset['thumbnail']?.toString(),
+                radius: 12,
+                icon: fileIcon(kind ?? 'audio'),
               ),
-              Positioned(
-                right: 5,
-                top: 5,
-                child: Container(
-                  width: 26,
-                  height: 26,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: on ? Tone.lime : const Color(0x55000000),
-                    border: Border.all(
-                      color: on ? Tone.lime : Colors.white,
-                      width: 2,
-                    ),
-                  ),
-                  child: on
-                      ? Text(
-                          '$number',
-                          textScaler: TextScaler.noScaling,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            height: 1.1,
-                            fontWeight: FontWeight.w800,
-                            color: Tone.onLime,
-                          ),
-                        )
-                      : null,
+            ),
+            Positioned(
+              right: 5,
+              top: 5,
+              child: Container(
+                width: 24,
+                height: 24,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: on ? Tone.main : const Color(0x40000000),
+                  border: Border.all(color: Colors.white, width: 1.5),
                 ),
+                child: on
+                    ? Text(
+                        '$number',
+                        textScaler: TextScaler.noScaling,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          height: 1.1,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      )
+                    : null,
               ),
-              if (duration.isNotEmpty)
-                Positioned(left: 5, bottom: 5, child: _TimeTag(duration)),
-            ],
-          ),
+            ),
+            if (duration.isNotEmpty)
+              Positioned(left: 5, bottom: 5, child: _TimeTag(duration)),
+          ],
         ),
       ),
     );
@@ -746,9 +725,9 @@ extension _Receive on _FetchyAppState {
       child: Material(
         color: tone.panel,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(14),
           side: BorderSide(
-            width: 2.5,
+            width: 1.5,
             color: on ? tone.blue : Colors.transparent,
           ),
         ),
@@ -772,10 +751,10 @@ extension _Receive on _FetchyAppState {
                       ? '4K'
                       : '${height}p',
                   style: TextStyle(
-                    fontSize: 18,
-                    height: 1.3,
-                    letterSpacing: -.4,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                    height: 1.4,
+                    letterSpacing: -.2,
+                    fontWeight: FontWeight.w600,
                     color: on ? tone.blue : tone.ink,
                   ),
                 ),
@@ -807,7 +786,7 @@ extension _Receive on _FetchyAppState {
   Future<void> qualitySheet(List<Map<String, dynamic>> videos) => openSheet(
     (context) => SheetFrame(
       title: '화질 고르기',
-      footer: [Btn('적용', () => Navigator.pop(context), look: Look.blue)],
+      footer: [Btn('적용', () => Navigator.pop(context), look: Look.main)],
       children: [
         for (final asset in videos) ...[
           if (videos.length > 1)
@@ -1013,7 +992,7 @@ extension _Receive on _FetchyAppState {
                   color: Tone.of(context).ground,
                   clipBehavior: Clip.antiAlias,
                   borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(26),
+                    top: Radius.circular(24),
                   ),
                   child: Smooth(
                     child: stage == Stage.idle
@@ -1050,14 +1029,12 @@ class _SaveBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tone = Tone.of(context);
-    final rest = tone.dark
-        ? const Color(0xff6d7830)
-        : Color.lerp(tone.ground, Tone.lime, .34)!;
+    final front = done ? Colors.white : tone.ink;
     return Semantics(
       button: onTap != null,
       child: Material(
-        color: rest,
-        borderRadius: BorderRadius.circular(16),
+        color: tone.panel2,
+        borderRadius: BorderRadius.circular(14),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -1072,7 +1049,11 @@ class _SaveBar extends StatelessWidget {
                   builder: (context, value, _) => FractionallySizedBox(
                     alignment: Alignment.centerLeft,
                     widthFactor: value.clamp(0, 1),
-                    child: const ColoredBox(color: Tone.lime),
+                    child: ColoredBox(
+                      color: done
+                          ? Tone.main
+                          : Tone.main.withValues(alpha: tone.dark ? .5 : .22),
+                    ),
                   ),
                 ),
               ),
@@ -1089,16 +1070,18 @@ class _SaveBar extends StatelessWidget {
                       spacing: 8,
                       children: [
                         if (done)
-                          const Icon(Icons.check_rounded, color: Tone.onLime),
+                          Icon(Icons.check_rounded, color: front, size: 20),
                         Flexible(
                           child: Text(
                             label,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: Tone.onLime,
-                              fontFeatures: [FontFeature.tabularFigures()],
+                              fontWeight: FontWeight.w600,
+                              color: front,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
                           ),
                         ),
@@ -1145,7 +1128,7 @@ class _TagSheetState extends State<_TagSheet> {
           context,
           fields.map((key, c) => MapEntry(key, c.text.trim())),
         ),
-        look: Look.blue,
+        look: Look.main,
       ),
     ],
     children: [

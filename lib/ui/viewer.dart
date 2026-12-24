@@ -302,18 +302,15 @@ class _ViewerPageState extends State<_ViewerPage> {
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 16,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
-                          SourceLine(
-                            from,
-                            glyphOf(data['mime']),
+                          SubLine(
                             [
                               from.name,
                               app.sizeText((data['size'] as num?) ?? 0),
                             ].where((s) => s.isNotEmpty).join(' · '),
                             color: const Color(0xffc9cdd1),
-                            onDark: true,
                           ),
                         ],
                       ),
@@ -478,7 +475,7 @@ class _ViewerPageState extends State<_ViewerPage> {
                       child: Btn(
                         '다른 앱으로 열기',
                         () => app.fileAction('fileOpen', file),
-                        look: Look.lime,
+                        look: Look.main,
                       ),
                     ),
                   ],
@@ -496,17 +493,17 @@ class _ViewerPageState extends State<_ViewerPage> {
                       onTap: () =>
                           here ? player.toggle() : player.open(file['id']),
                       child: Container(
-                        width: 76,
-                        height: 76,
+                        width: 64,
+                        height: 64,
                         decoration: const BoxDecoration(
-                          color: Color(0xaa000000),
+                          color: Color(0x80000000),
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
                           here && player.playing
                               ? Icons.pause_rounded
                               : Icons.play_arrow_rounded,
-                          size: 44,
+                          size: 36,
                           color: Colors.white,
                         ),
                       ),
@@ -544,11 +541,11 @@ class _ViewerPageState extends State<_ViewerPage> {
           Expanded(
             child: SliderTheme(
               data: const SliderThemeData(
-                trackHeight: 5,
-                activeTrackColor: Tone.lime,
+                trackHeight: 3,
+                activeTrackColor: Colors.white,
                 inactiveTrackColor: Color(0x40ffffff),
-                thumbColor: Tone.lime,
-                overlayColor: Color(0x33d6ea33),
+                thumbColor: Colors.white,
+                overlayColor: Color(0x22ffffff),
               ),
               child: Slider(
                 value: at.toDouble(),

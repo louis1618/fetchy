@@ -287,7 +287,7 @@ extension _Settings on _FetchyAppState {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: failed ? tone.badPanel : tone.panel,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -299,7 +299,7 @@ extension _Settings on _FetchyAppState {
                       ? '파일을 다 옮기지 못했어요'
                       : '파일을 옮기는 중이에요'
                 : '파일을 모두 옮겼어요',
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
           ),
           Text(
             now
@@ -313,11 +313,11 @@ extension _Settings on _FetchyAppState {
             style: TextStyle(fontSize: 14, height: 1.45, color: tone.muted),
           ),
           if (failed)
-            Btn('이어서 옮기기', () => mutate('migrationRetry'), look: Look.blue)
+            Btn('이어서 옮기기', () => mutate('migrationRetry'), look: Look.main)
           else if (now)
             LinearProgressIndicator(
               value: total == 0 ? 0 : done / total,
-              minHeight: 7,
+              minHeight: 4,
               borderRadius: BorderRadius.circular(4),
             ),
         ],

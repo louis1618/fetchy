@@ -1,49 +1,44 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show Gradient;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Gradient;
 
 import 'services.dart';
 import 'theme.dart';
 
 export 'services.dart';
 
-/// What kind of file a drop carries. The shape says it, never the colour alone.
-enum Glyph { none, video, image, audio, ok, no }
-
-enum DropLook { solid, hollow, white }
+/// What a drop says besides "here is the state".
+enum Glyph { none, ok, no }
 
 bool calm(BuildContext context) => MediaQuery.disableAnimationsOf(context);
 
-/// The coloured drop that stands for "a file from this service".
+/// The water drop that tells how a link or a login is doing.
 class Drop extends StatelessWidget {
-  const Drop(
-    this.service, {
+  const Drop({
     super.key,
     this.glyph = Glyph.none,
-    this.width = 26,
-    this.look = DropLook.solid,
-    this.onDark,
+    this.width = 24,
+    this.hollow = false,
+    this.color,
   });
 
-  final Service service;
   final Glyph glyph;
   final double width;
-  final DropLook look;
-
-  /// Near-black service colours turn light on a dark ground.
-  final bool? onDark;
+  final bool hollow;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
-    final flip = service.deep && (onDark ?? Tone.of(context).dark);
+    final tone = Tone.of(context);
     return CustomPaint(
       size: Size(width, width * 1.4),
       painter: _DropPainter(
-        flip ? const Color(0xfff3f4f1) : service.color,
-        flip ? const Color(0xff15171a) : Colors.white,
+        color ?? (glyph == Glyph.no ? tone.bad : tone.blue),
+        tone.ground,
         glyph,
-        look,
+        hollow,
       ),
     );
   }
@@ -57,20 +52,19 @@ Path dropPath() => Path()
   ..close();
 
 class _DropPainter extends CustomPainter {
-  const _DropPainter(this.body, this.mark, this.glyph, this.look);
+  const _DropPainter(this.body, this.mark, this.glyph, this.hollow);
 
   final Color body;
   final Color mark;
   final Glyph glyph;
-  final DropLook look;
+  final bool hollow;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.scale(size.width / 60, size.height / 84);
-    final path = dropPath();
-    if (look == DropLook.hollow) {
+    if (hollow) {
       canvas.drawPath(
-        path,
+        dropPath(),
         Paint()
           ..color = body
           ..style = PaintingStyle.stroke
@@ -78,46 +72,28 @@ class _DropPainter extends CustomPainter {
       );
       return;
     }
-    final white = look == DropLook.white;
-    canvas.drawPath(path, Paint()..color = white ? Colors.white : body);
-    final ink = Paint()..color = white ? Tone.day.dock : mark;
+    canvas.drawPath(dropPath(), Paint()..color = body);
+    final ink = Paint()
+      ..color = mark
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 6
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
     switch (glyph) {
       case Glyph.none:
         break;
-      case Glyph.video:
-        canvas.drawPath(_poly([22, 40, 22, 66, 44, 53]), ink);
-      case Glyph.image:
-        canvas.drawPath(_poly([12, 66, 25, 47, 34, 59, 39, 53, 48, 66]), ink);
-        canvas.drawCircle(const Offset(41, 42), 4.5, ink);
-      case Glyph.audio:
-        for (final (x, y, h) in [
-          (16, 48, 12),
-          (25, 40, 28),
-          (34, 45, 18),
-          (43, 50, 8),
-        ]) {
-          canvas.drawRect(
-            Rect.fromLTWH(x.toDouble(), y.toDouble(), 5, h.toDouble()),
-            ink,
-          );
-        }
       case Glyph.ok:
         canvas.drawPath(
-          _poly([17, 52, 22, 47, 29, 54, 42, 40, 47, 45, 29, 63]),
+          Path()
+            ..moveTo(19, 53)
+            ..lineTo(27, 61)
+            ..lineTo(42, 45),
           ink,
         );
       case Glyph.no:
-        canvas.drawRect(const Rect.fromLTWH(27, 38, 6, 18), ink);
-        canvas.drawRect(const Rect.fromLTWH(27, 60, 6, 6), ink);
+        canvas.drawLine(const Offset(30, 38), const Offset(30, 54), ink);
+        canvas.drawLine(const Offset(30, 65), const Offset(30, 65.1), ink);
     }
-  }
-
-  static Path _poly(List<double> points) {
-    final path = Path()..moveTo(points[0], points[1]);
-    for (var i = 2; i < points.length; i += 2) {
-      path.lineTo(points[i], points[i + 1]);
-    }
-    return path..close();
   }
 
   @override
@@ -125,14 +101,13 @@ class _DropPainter extends CustomPainter {
       old.body != body ||
       old.mark != mark ||
       old.glyph != glyph ||
-      old.look != look;
+      old.hollow != hollow;
 }
 
 /// An outlined drop that fills from below: a known share, or a slow swell while checking.
 class FillDrop extends StatefulWidget {
-  const FillDrop(this.service, {super.key, this.value, this.width = 26});
+  const FillDrop({super.key, this.value, this.width = 24});
 
-  final Service service;
   final double? value;
   final double width;
 
@@ -166,7 +141,7 @@ class _FillDropState extends State<FillDrop>
   @override
   Widget build(BuildContext context) => Stack(
     children: [
-      Drop(widget.service, look: DropLook.hollow, width: widget.width),
+      Drop(hollow: true, width: widget.width),
       AnimatedBuilder(
         animation: swell,
         builder: (context, child) => ClipRect(
@@ -178,7 +153,7 @@ class _FillDropState extends State<FillDrop>
           ),
           child: child,
         ),
-        child: Drop(widget.service, width: widget.width),
+        child: Drop(width: widget.width),
       ),
     ],
   );
@@ -270,7 +245,7 @@ class _WavePainter extends CustomPainter {
     for (var x = 0.0; x <= size.width + 4; x += 4) {
       final y =
           size.height / 2 +
-          math.sin((x / length - flow.value) * 2 * math.pi) * 3.6;
+          math.sin((x / length - flow.value) * 2 * math.pi) * 2.4;
       x == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
     }
     canvas.drawPath(
@@ -278,7 +253,7 @@ class _WavePainter extends CustomPainter {
       Paint()
         ..color = color
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 5
+        ..strokeWidth = 2
         ..strokeJoin = StrokeJoin.round,
     );
   }
@@ -287,9 +262,9 @@ class _WavePainter extends CustomPainter {
   bool shouldRepaint(_WavePainter old) => old.color != color;
 }
 
-/// The app's own mark: a lime square with the blue drop.
+/// The app's own logo, the same drawing as the launcher icon.
 class FetchyMark extends StatelessWidget {
-  const FetchyMark({super.key, this.size = 64});
+  const FetchyMark({super.key, this.size = 56});
   final double size;
   @override
   Widget build(BuildContext context) =>
@@ -300,26 +275,50 @@ class _MarkPainter extends CustomPainter {
   const _MarkPainter();
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / 100);
+    canvas.scale(size.width / 108);
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        const Rect.fromLTWH(0, 0, 100, 100),
+        const Rect.fromLTWH(0, 0, 108, 108),
         const Radius.circular(24),
       ),
-      Paint()..color = Tone.lime,
+      Paint()..color = const Color(0xff0a6bff),
     );
     canvas.drawPath(
       Path()
-        ..moveTo(50, 12)
-        ..relativeCubicTo(18, 22, 28, 35, 28, 51)
-        ..arcToPoint(const Offset(22, 63), radius: const Radius.circular(28))
-        ..relativeCubicTo(0, -16, 10, -29, 28, -51)
+        ..moveTo(67, 14)
+        ..cubicTo(85, 25, 67, 58, 45, 72)
+        ..cubicTo(23, 86, 17, 70, 29, 48)
+        ..cubicTo(40, 27, 56, 8, 67, 14)
         ..close(),
-      Paint()..color = Tone.day.dock,
+      Paint()
+        ..shader = Gradient.linear(
+          const Offset(26, 16),
+          const Offset(67, 69),
+          const [Color(0xffa8e6ff), Color(0xff1261f1)],
+        ),
+    );
+    final front = Path()
+      ..moveTo(82, 42)
+      ..cubicTo(98, 54, 77, 83, 52, 95)
+      ..cubicTo(28, 106, 24, 87, 38, 67)
+      ..cubicTo(53, 47, 72, 34, 82, 42)
+      ..close();
+    canvas.drawPath(
+      front,
+      Paint()
+        ..shader = Gradient.linear(
+          const Offset(34, 88),
+          const Offset(83, 43),
+          const [Color(0xff96ddfe), Color(0xff9678f6), Color(0xfff99acf)],
+          const [0, .5, 1],
+        ),
     );
     canvas.drawPath(
-      _DropPainter._poly([42, 48, 42, 76, 66, 62]),
-      Paint()..color = Colors.white,
+      front,
+      Paint()
+        ..color = const Color(0x99ffffff)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .7,
     );
   }
 
@@ -327,156 +326,51 @@ class _MarkPainter extends CustomPainter {
   bool shouldRepaint(_MarkPainter old) => false;
 }
 
-/// First-run and empty-library picture: a drop falling into a filling cell.
-class HelloArt extends StatelessWidget {
-  const HelloArt({super.key, this.wide = false});
-
-  /// The wide crop is used inside the empty library.
-  final bool wide;
+/// One drop above still water, for the first run and the empty library.
+class DropArt extends StatelessWidget {
+  const DropArt({super.key, this.size = 220});
+  final double size;
   @override
   Widget build(BuildContext context) => CustomPaint(
-    size: Size.infinite,
-    painter: _HelloPainter(
-      wide
-          ? const Rect.fromLTWH(0, 0, 390, 325)
-          : const Rect.fromLTWH(75, -10, 240, 310),
-    ),
+    size: Size.square(size),
+    painter: _DropArtPainter(Tone.of(context).blue),
   );
 }
 
-class _HelloPainter extends CustomPainter {
-  const _HelloPainter(this.view);
-  final Rect view;
+class _DropArtPainter extends CustomPainter {
+  const _DropArtPainter(this.color);
+  final Color color;
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.clipRect(Offset.zero & size);
-    canvas.drawRect(Offset.zero & size, Paint()..color = Tone.hello);
-    final scale = math.min(size.width / view.width, size.height / view.height);
-    canvas.translate(
-      (size.width - view.width * scale) / 2,
-      (size.height - view.height * scale) / 2,
-    );
-    canvas.scale(scale);
-    canvas.translate(-view.left, -view.top);
-    final cell = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(105, 112, 180, 180),
-      const Radius.circular(26),
-    );
-    canvas.drawRRect(cell, Paint()..color = const Color(0xff0f338f));
-    Path surface() {
-      final path = Path()..moveTo(105, 205);
-      for (var i = 0; i < 4; i++) {
-        path.relativeQuadraticBezierTo(22.5, i.isEven ? -12 : 12, 45, 0);
-      }
-      return path;
+    canvas.scale(size.width / 220);
+    for (final (width, alpha) in [(200.0, .12), (128.0, .24), (60.0, .42)]) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: const Offset(110, 172),
+          width: width,
+          height: width * .24,
+        ),
+        Paint()
+          ..color = color.withValues(alpha: alpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
     }
-
-    canvas.save();
-    canvas.clipRRect(cell);
-    canvas.clipPath(
-      surface()
-        ..lineTo(285, 292)
-        ..lineTo(105, 292)
-        ..close(),
-    );
-    canvas.translate(105, 112);
-    canvas.scale(.6);
-    _sea(canvas);
-    canvas.restore();
+    canvas.translate(77, 32);
+    canvas.scale(1.1);
     canvas.drawPath(
-      surface(),
+      dropPath(),
       Paint()
-        ..color = Tone.pink
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 7,
-    );
-    canvas.translate(160, 14);
-    canvas.drawPath(
-      Path()
-        ..moveTo(35, 5)
-        ..relativeCubicTo(20, 25, 32, 40, 32, 58)
-        ..arcToPoint(const Offset(3, 63), radius: const Radius.circular(32))
-        ..cubicTo(3, 45, 15, 30, 35, 5)
-        ..close(),
-      Paint()..color = Tone.pink,
-    );
-    canvas.drawPath(
-      _DropPainter._poly([26, 47, 26, 79, 53, 63]),
-      Paint()..color = Colors.white,
-    );
-  }
-
-  void _sea(Canvas canvas) {
-    Paint wash(Rect area, List<Color> colors) => Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: colors,
-      ).createShader(area);
-    const sky = Rect.fromLTWH(0, 0, 300, 164);
-    const sea = Rect.fromLTWH(0, 164, 300, 136);
-    canvas.drawRect(
-      sky,
-      wash(sky, const [
-        Color(0xff4a4d83),
-        Color(0xffd97f7c),
-        Color(0xffffc58c),
-      ]),
-    );
-    canvas.drawCircle(
-      const Offset(198, 150),
-      34,
-      Paint()..color = const Color(0xfffff1cf),
-    );
-    canvas.drawRect(
-      sea,
-      wash(sea, const [Color(0xffe79a86), Color(0xff2d5876)]),
-    );
-    final glint = Paint()..color = const Color(0xd9ffe9bd);
-    canvas.drawPath(
-      _DropPainter._poly([168, 172, 228, 172, 220, 177, 176, 177]),
-      glint,
-    );
-    canvas.drawPath(
-      _DropPainter._poly([158, 186, 238, 186, 224, 191, 170, 191]),
-      glint,
-    );
-    canvas.drawPath(
-      _DropPainter._poly([150, 204, 246, 204, 226, 210, 166, 210]),
-      glint,
-    );
-    final boat = Paint()..color = const Color(0xff22334f);
-    canvas.drawPath(
-      _DropPainter._poly([58, 160, 64, 172, 98, 172, 106, 160]),
-      boat,
-    );
-    canvas.drawPath(_DropPainter._poly([80, 156, 80, 112, 104, 152]), boat);
-    Path front(double lift) {
-      final path = Path()..moveTo(0, 246 + lift);
-      for (var i = 0; i < 3; i++) {
-        path.relativeQuadraticBezierTo(50, i.isEven ? -20 : 20, 100, 0);
-      }
-      return path;
-    }
-
-    canvas.drawPath(
-      front(0)
-        ..lineTo(300, 300)
-        ..lineTo(0, 300)
-        ..close(),
-      Paint()..color = const Color(0xff17405f),
-    );
-    canvas.drawPath(
-      front(3),
-      Paint()
-        ..color = Colors.white70
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 7,
+        ..shader = Gradient.linear(
+          const Offset(12, 10),
+          const Offset(46, 80),
+          const [Color(0xffa8e6ff), Color(0xff1f74fb)],
+        ),
     );
   }
 
   @override
-  bool shouldRepaint(_HelloPainter old) => old.view != view;
+  bool shouldRepaint(_DropArtPainter old) => old.color != color;
 }
 
 /// A picture from this device or from the site, with a quiet stand-in when there is none.
@@ -546,79 +440,105 @@ class MediaCover extends StatelessWidget {
   }
 }
 
-/// Square service mark: the bundled logo where there is one, a letter otherwise.
+/// Service logo in its own colour on a plain square; a letter where there is no logo.
 class ServiceMark extends StatelessWidget {
-  const ServiceMark(this.service, {super.key, this.size = 38});
+  const ServiceMark(this.service, {super.key, this.size = 36});
   final Service service;
   final double size;
   @override
-  Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(
-      color: service.color,
-      borderRadius: BorderRadius.circular(size * .31),
-      border: service.deep && Tone.of(context).dark
-          ? Border.all(color: const Color(0xff4a4f55))
-          : null,
-    ),
-    child: service.logo
-        ? Image.asset(
-            'assets/platform/${service.id}.png',
-            width: size * .56,
-            height: size * .56,
-            color: Colors.white,
-            excludeFromSemantics: true,
-          )
-        : ExcludeSemantics(
-            child: Text(
-              service.name.characters.first,
-              textScaler: TextScaler.noScaling,
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: size * .42,
-                fontWeight: FontWeight.w800,
-                height: 1.1,
+  Widget build(BuildContext context) {
+    final tone = Tone.of(context);
+    final color = !tone.dark
+        ? service.color
+        : service.deep
+        ? Colors.white
+        : Color.lerp(service.color, Colors.white, .3)!;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: tone.dark ? tone.panel2 : Colors.white,
+        borderRadius: BorderRadius.circular(size * .3),
+        border: Border.all(color: tone.line),
+      ),
+      child: service.logo
+          ? Image.asset(
+              'assets/platform/${service.id}.png',
+              width: size * .5,
+              height: size * .5,
+              color: color,
+              excludeFromSemantics: true,
+            )
+          : ExcludeSemantics(
+              child: Text(
+                service.name.characters.first,
+                textScaler: TextScaler.noScaling,
+                style: TextStyle(
+                  color: color,
+                  fontSize: size * .42,
+                  fontWeight: FontWeight.w700,
+                  height: 1.1,
+                ),
               ),
             ),
-          ),
-  );
+    );
+  }
 }
 
-/// The small white badge that keeps a saved file's origin.
-class SourceBadge extends StatelessWidget {
-  const SourceBadge(this.service, this.glyph, {super.key, this.label});
-  final Service service;
-  final Glyph glyph;
-  final String? label;
+/// White logo and length along the bottom of a saved picture, on a soft shade.
+class TileFoot extends StatelessWidget {
+  const TileFoot({
+    super.key,
+    this.service,
+    this.text = '',
+    this.strong = false,
+    this.plain = false,
+  });
+  final Service? service;
+  final String text;
+  final bool strong;
+
+  /// No picture above: grey on the bare tile instead of white on a shade.
+  final bool plain;
+
   @override
   Widget build(BuildContext context) => Container(
-    height: 23,
-    padding: const EdgeInsets.only(left: 5, right: 7),
-    decoration: BoxDecoration(
-      color: const Color(0xf0ffffff),
-      borderRadius: BorderRadius.circular(8),
-    ),
+    padding: const EdgeInsets.fromLTRB(7, 16, 7, 6),
+    decoration: plain
+        ? null
+        : const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0x00000000), Color(0x80000000)],
+            ),
+          ),
     child: Row(
-      mainAxisSize: MainAxisSize.min,
       children: [
-        Drop(service, glyph: glyph, width: 12, onDark: false),
-        const SizedBox(width: 4),
-        Flexible(
+        if (service?.logo == true)
+          Image.asset(
+            'assets/platform/${service!.id}.png',
+            width: 13,
+            height: 13,
+            color: plain ? Tone.of(context).muted : Colors.white,
+            excludeFromSemantics: true,
+          ),
+        Expanded(
           child: Text(
-            label ?? service.name,
+            text,
             maxLines: 1,
             softWrap: false,
-            overflow: TextOverflow.fade,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.end,
             textScaler: MediaQuery.textScalerOf(context)
                 .clamp(maxScaleFactor: 1.15),
-            style: const TextStyle(
-              color: Color(0xff15171a),
-              fontSize: 12,
+            style: TextStyle(
+              color: plain ? Tone.of(context).muted : Colors.white,
+              fontSize: strong ? 13 : 12,
               height: 1.2,
-              letterSpacing: -.2,
-              fontWeight: FontWeight.w600,
+              fontWeight: strong ? FontWeight.w600 : FontWeight.w500,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ),
@@ -627,45 +547,27 @@ class SourceBadge extends StatelessWidget {
   );
 }
 
-/// Service name with its drop, used in lists and headers.
-class SourceLine extends StatelessWidget {
-  const SourceLine(
-    this.service,
-    this.glyph,
-    this.text, {
-    super.key,
-    this.color,
-    this.onDark,
-  });
-  final Service service;
-  final Glyph glyph;
+/// The small grey line under a title: service, size, state.
+class SubLine extends StatelessWidget {
+  const SubLine(this.text, {super.key, this.color});
   final String text;
   final Color? color;
-  final bool? onDark;
   @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Drop(service, glyph: glyph, width: 12, onDark: onDark),
-      const SizedBox(width: 5),
-      Flexible(
-        child: Text(
-          text,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 13,
-            height: 1.4,
-            color: color ?? Tone.of(context).muted,
-          ),
-        ),
-      ),
-    ],
+  Widget build(BuildContext context) => Text(
+    text,
+    maxLines: 2,
+    overflow: TextOverflow.ellipsis,
+    style: TextStyle(
+      fontSize: 13,
+      height: 1.4,
+      color: color ?? Tone.of(context).muted,
+    ),
   );
 }
 
-enum Look { lime, blue, plain, red }
+enum Look { main, plain, red }
 
-/// The one button shape of the app. Lime is kept for "save" and "start".
+/// The one button shape of the app. Blue is kept for the step that matters.
 class Btn extends StatelessWidget {
   const Btn(
     this.label,
@@ -682,8 +584,7 @@ class Btn extends StatelessWidget {
   Widget build(BuildContext context) {
     final tone = Tone.of(context);
     final (back, front) = switch (look) {
-      Look.lime => (Tone.lime, Tone.onLime),
-      Look.blue => (tone.dock, Colors.white),
+      Look.main => (Tone.main, Colors.white),
       Look.red => (tone.badPanel, tone.bad),
       Look.plain => (tone.panel2, tone.ink),
     };
@@ -698,7 +599,7 @@ class Btn extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          if (icon != null) ...[Icon(icon, size: 21), const SizedBox(width: 8)],
+          if (icon != null) ...[Icon(icon, size: 20), const SizedBox(width: 8)],
           Flexible(
             child: Text(
               label,
@@ -723,7 +624,7 @@ class Rows extends StatelessWidget {
     final tone = Tone.of(context);
     return Material(
       color: tone.panel,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -788,7 +689,7 @@ class RowTile extends StatelessWidget {
               children: [
                 if (icon != null || leading != null) ...[
                   leading ??
-                      Icon(icon, size: 23, color: danger ? tone.bad : tone.ink),
+                      Icon(icon, size: 22, color: danger ? tone.bad : tone.ink),
                   const SizedBox(width: 12),
                 ],
                 Expanded(
@@ -898,10 +799,10 @@ class SwitchRow extends StatelessWidget {
           onChanged: onChanged,
           thumbColor: const WidgetStatePropertyAll(Colors.white),
           thumbIcon: const WidgetStatePropertyAll(Icon(null)),
-          activeTrackColor: tone.dock,
+          activeTrackColor: Tone.main,
           inactiveTrackColor: tone.dark
-              ? const Color(0xff4a4f55)
-              : const Color(0xffc9ccc4),
+              ? const Color(0xff44484d)
+              : const Color(0xffced2d6),
           trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
         ),
       ),
@@ -933,10 +834,10 @@ class Segments<T> extends StatelessWidget {
                 selected: option.key == value,
                 child: Material(
                   color: option.key == value
-                      ? (tone.dark ? const Color(0xff3a3f45) : tone.ground)
+                      ? (tone.dark ? const Color(0xff35383d) : tone.ground)
                       : Colors.transparent,
                   elevation: option.key == value && !tone.dark ? 1 : 0,
-                  shadowColor: Colors.black38,
+                  shadowColor: Colors.black26,
                   borderRadius: BorderRadius.circular(11),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
@@ -973,30 +874,40 @@ class Chips<T> extends StatelessWidget {
     final tone = Tone.of(context);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Row(
-        spacing: 6,
+        spacing: 2,
         children: [
           for (final option in options.entries)
             Semantics(
               button: true,
               selected: option.key == value,
-              child: Material(
-                color: option.key == value ? tone.ink : tone.panel,
-                borderRadius: BorderRadius.circular(14),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () => onChanged(option.key),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 44),
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 15),
-                    child: Text(
-                      option.value,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: option.key == value ? tone.ground : tone.muted,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => onChanged(option.key),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Center(
+                    widthFactor: 1,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 13,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: option.key == value ? tone.panel2 : null,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Text(
+                        option.value,
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 1.35,
+                          fontWeight: option.key == value
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: option.key == value ? tone.ink : tone.muted,
+                        ),
                       ),
                     ),
                   ),
@@ -1059,7 +970,7 @@ class SheetFrame extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: titleSize,
-                              fontWeight: FontWeight.w800,
+                              fontWeight: FontWeight.w700,
                               height: 1.3,
                               letterSpacing: -.4,
                             ),
@@ -1129,9 +1040,9 @@ class Head extends StatelessWidget {
             child: Text(
               text,
               style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -.3,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -.2,
               ),
             ),
           ),
@@ -1155,7 +1066,7 @@ class Nothing extends StatelessWidget {
           Text(
             title,
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
           ),
         const SizedBox(height: 4),
         Text(
@@ -1178,10 +1089,3 @@ String durationLabel(dynamic value) {
   final m = seconds ~/ 60;
   return '${m ~/ 60 > 0 ? '${m ~/ 60}:' : ''}${m ~/ 60 > 0 ? (m % 60).toString().padLeft(2, '0') : m}:${(seconds % 60).toString().padLeft(2, '0')}';
 }
-
-Glyph glyphOf(dynamic kind) => switch ('$kind'.split('/').first) {
-  'image' => Glyph.image,
-  'audio' => Glyph.audio,
-  'video' => Glyph.video,
-  _ => Glyph.none,
-};
