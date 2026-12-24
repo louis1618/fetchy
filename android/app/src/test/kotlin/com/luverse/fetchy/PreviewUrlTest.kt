@@ -42,6 +42,7 @@ class PreviewUrlTest {
 
     @Test fun newIndividualAliasesKeepAccessTokensAndAssetIds() {
         assertEquals("https://www.instagram.com/p/DaupWjVARQ_/", canonicalMediaUrl("https://www.instagram.com/user/reel/DaupWjVARQ_/?utm_source=share"))
+        assertEquals("https://www.instagram.com/share/reel/BAexample", canonicalMediaUrl("https://www.instagram.com/share/reel/BAexample"))
         assertEquals("https://www.reddit.com/comments/abc123/?context=3", canonicalMediaUrl("https://www.reddit.com/gallery/abc123?context=3"))
         assertEquals("https://www.tiktok.com/@user/photo/123?token=keep%2Bthis", canonicalMediaUrl("https://m.tiktok.com/@user/photo/123?token=keep%2Bthis"))
         assertEquals("https://vod.sooplive.com/player/123?token=keep", canonicalMediaUrl("https://vod.afreecatv.com/player/123?token=keep"))

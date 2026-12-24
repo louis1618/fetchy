@@ -175,7 +175,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             if (cached != null && System.currentTimeMillis() - cached.optLong("createdAt") in 0 until 600000) {
                 return cached.getJSONObject("preview").put("sourceUrl", rawUrl.trim())
             }
-            val uri = checkedUrl(canonical)
+            val uri = resolveShared(checkedUrl(canonical), a)
             val platform = mediaPlatform(uri)
             // Stories use authenticated extraction. Public post embeds cannot preview them.
             if (isInstagramStory(uri)) return null
@@ -280,18 +280,19 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         File(context.noBackupFilesDir, "subtitle-sources").deleteRecursively()
     }
 
+    /** Share links hold a token instead of the post address; the site redirects to the real one. */
+    private fun resolveShared(uri: URI, a: Active): URI {
+        fun shared(link: URI) = link.host == "v.douyin.com" || (mediaPlatform(link) == "Instagram" && link.path.startsWith("/share/"))
+        if (!shared(uri)) return uri
+        val connection = connect(uri.toString(), JSONObject().put("User-Agent", "Mozilla/5.0"), a, 3000)
+        try {
+            return checkedUrl(canonicalMediaUrl(connection.url.toString())).also { require(!shared(it)) { "Shared post redirect is unavailable" } }
+        } finally { connection.disconnect(); a.connection = null }
+    }
+
     private fun analyzeInternal(rawUrl: String, running: Active?, fullFormats: Boolean = false): JSONObject {
-        var uri = checkedUrl(canonicalMediaUrl(rawUrl))
-        var platform = mediaPlatform(uri)
-        if ((platform == "Instagram" && uri.path.startsWith("/share/")) || uri.host == "v.douyin.com") {
-            val a = running ?: Active()
-            val connection = connect(uri.toString(), JSONObject().put("User-Agent", "Mozilla/5.0"), a, 3000)
-            try {
-                uri = checkedUrl(canonicalMediaUrl(connection.url.toString()))
-                platform = mediaPlatform(uri)
-                require(!uri.path.startsWith("/share/") && uri.host != "v.douyin.com") { "Shared post redirect is unavailable" }
-            } finally { connection.disconnect(); a.connection = null }
-        }
+        val uri = resolveShared(checkedUrl(canonicalMediaUrl(rawUrl)), running ?: Active())
+        val platform = mediaPlatform(uri)
         if (extension(uri.path) in MEDIA_EXTENSIONS) {
             val a = running ?: Active()
             val conn = connect(uri.toString(), JSONObject(), a)
@@ -358,7 +359,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 }
             }
             // A reel is always a video, so its better formats are needed whatever the embed says.
-            if (!uri.path.startsWith("/p/")) engineCheck = startCheck()
+            if (Regex("instagram\\.com/(?:[^/?#]+/)?(?:reels?|tv)/").containsMatchIn(rawUrl)) engineCheck = startCheck()
             val embed = try { analyzeInstagram(uri, a) } catch (e: Exception) {
                 if (a.canceled.get()) engineCheck?.let(::stop)
                 checkCanceled(a); failures.record("instagram_embed", platform, e); null
@@ -500,10 +501,10 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 val v = f.optString("vcodec").takeUnless { it in setOf("", "null") }
                 val ac = f.optString("acodec").takeUnless { it in setOf("", "null") }
                 val ext = f.optString("ext")
-                // Naver exposes dimensions/bitrates but omits codec names. Explicit "none" still wins.
-                val video = if (v != null) v != "none" else ext in setOf("mp4", "webm", "mkv", "mov", "ts", "avi") &&
-                    (f.optInt("height") > 0 || (platform == "Instagram" && entry.optDouble("duration", 0.0) > 0))
-                val audio = if (ac != null) ac != "none" else f.optDouble("abr", 0.0) > 0 ||
+                // Many sites omit codec names, some also dimensions (LinkedIn, Telegram). As in yt-dlp, a missing
+                // name means unknown, not absent; only an explicit "none" does. finish() checks the saved file.
+                val video = if (v != null) v != "none" else ext in setOf("mp4", "webm", "mkv", "mov", "ts", "avi")
+                val audio = if (ac != null) ac != "none" else (v == null && video) || f.optDouble("abr", 0.0) > 0 ||
                     (v == "none" && (ext in setOf("m4a", "mp3", "opus", "ogg", "wav", "flac", "aac") ||
                         f.optString("protocol") in setOf("m3u8", "m3u8_native")))
                 return video to audio

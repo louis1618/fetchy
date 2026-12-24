@@ -202,6 +202,7 @@ class CookieVault(context: Context) {
         private const val MAX = 2 * 1024 * 1024
         private const val KEY_ALIAS = "fetchy.cookie-vault.v1"
         private data class Platform(val domains: List<String>, val urls: List<String>)
+        // WebView exports cookies per exact host, so every API host an extractor signs in to must be listed.
         private val REGISTRY = linkedMapOf(
             "youtube" to Platform(listOf("youtube.com", "google.com"), listOf("https://www.youtube.com/", "https://youtube.com/", "https://accounts.google.com/", "https://www.google.com/")),
             "instagram" to Platform(listOf("instagram.com"), listOf("https://www.instagram.com/", "https://instagram.com/")),
@@ -211,14 +212,14 @@ class CookieVault(context: Context) {
             "threads" to Platform(listOf("threads.com", "threads.net", "instagram.com"), listOf("https://www.threads.com/", "https://www.threads.net/", "https://www.instagram.com/")),
             "reddit" to Platform(listOf("reddit.com"), listOf("https://www.reddit.com/", "https://old.reddit.com/", "https://reddit.com/")),
             "pinterest" to Platform(listOf("pinterest.com", "pinterest.co.kr", "pinterest.jp", "pinterest.co.uk", "pinterest.fr", "pinterest.de"), listOf("https://www.pinterest.com/", "https://www.pinterest.co.kr/")),
-            "twitch" to Platform(listOf("twitch.tv"), listOf("https://www.twitch.tv/", "https://m.twitch.tv/", "https://twitch.tv/")),
+            "twitch" to Platform(listOf("twitch.tv"), listOf("https://www.twitch.tv/", "https://m.twitch.tv/", "https://twitch.tv/", "https://gql.twitch.tv/")),
             "vimeo" to Platform(listOf("vimeo.com"), listOf("https://vimeo.com/", "https://www.vimeo.com/")),
             "soundcloud" to Platform(listOf("soundcloud.com"), listOf("https://soundcloud.com/", "https://www.soundcloud.com/")),
-            "bilibili" to Platform(listOf("bilibili.com", "bilibili.tv", "biliintl.com"), listOf("https://www.bilibili.com/", "https://www.bilibili.tv/")),
+            "bilibili" to Platform(listOf("bilibili.com", "bilibili.tv", "biliintl.com"), listOf("https://www.bilibili.com/", "https://api.bilibili.com/", "https://live.bilibili.com/", "https://api.live.bilibili.com/", "https://www.bilibili.tv/", "https://api.bilibili.tv/")),
             "douyin" to Platform(listOf("douyin.com"), listOf("https://www.douyin.com/")),
             "weibo" to Platform(listOf("weibo.com", "weibo.cn"), listOf("https://weibo.com/", "https://www.weibo.com/", "https://m.weibo.cn/")),
-            "naver" to Platform(listOf("naver.com"), listOf("https://nid.naver.com/", "https://www.naver.com/", "https://tv.naver.com/", "https://chzzk.naver.com/")),
-            "soop" to Platform(listOf("sooplive.com", "afreecatv.com"), listOf("https://www.sooplive.com/", "https://login.sooplive.com/", "https://vod.sooplive.com/", "https://play.sooplive.com/")),
+            "naver" to Platform(listOf("naver.com"), listOf("https://nid.naver.com/", "https://www.naver.com/", "https://tv.naver.com/", "https://chzzk.naver.com/", "https://api.chzzk.naver.com/", "https://apis.naver.com/")),
+            "soop" to Platform(listOf("sooplive.com", "afreecatv.com"), listOf("https://www.sooplive.com/", "https://login.sooplive.com/", "https://vod.sooplive.com/", "https://play.sooplive.com/", "https://live.sooplive.com/", "https://api.m.sooplive.com/")),
             "kakao" to Platform(listOf("kakao.com"), listOf("https://tv.kakao.com/", "https://accounts.kakao.com/", "https://story.kakao.com/")),
             "vk" to Platform(listOf("vk.com", "vk.ru", "vkvideo.ru"), listOf("https://vk.com/", "https://vk.ru/", "https://vkvideo.ru/")),
             "ok" to Platform(listOf("ok.ru", "odnoklassniki.ru"), listOf("https://ok.ru/", "https://www.ok.ru/")),

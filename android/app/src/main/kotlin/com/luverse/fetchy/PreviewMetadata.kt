@@ -30,7 +30,8 @@ internal fun canonicalMediaUrl(raw: String): String {
     }
     if (host == "instagram.com" || host.endsWith(".instagram.com")) {
         if (isInstagramStory(u)) return "https://www.instagram.com${u.path.trimEnd('/')}/${u.rawQuery?.let { "?$it" }.orEmpty()}"
-        Regex("^/(?:[^/]+/)?(?:p|reels?|tv)/([A-Za-z0-9_-]+)/?$").find(u.path)?.let {
+        // /share/reel/… carries a share token, not a post ID; it must be resolved through its redirect.
+        Regex("^/(?:(?!share/)[^/]+/)?(?:p|reels?|tv)/([A-Za-z0-9_-]+)/?$").find(u.path)?.let {
             return "https://www.instagram.com/p/${it.groupValues[1]}/"
         }
     }
