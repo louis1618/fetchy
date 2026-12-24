@@ -120,6 +120,17 @@ jobs:
               echo "HOST $id $(( ($(date +%s%N) - start) / 1000000 )) ms"
             done
           fi
+          if [ "${{ matrix.set }}" = posts ]; then
+            # Reddit turns some addresses away. The same extractor, without the app, tells which one it is.
+            plugins="$RUNNER_TEMP/plugins/fetchy/yt_dlp_plugins/extractor"
+            mkdir -p "$plugins" && cp android/app/src/main/assets/fetchy_p*.py "$plugins/"
+            for link in r/videos/comments/6rrwyj/that_small_heart_attack comments/hrrh23; do
+              code=$(curl -s -m 20 -o embed.html -w '%{http_code} %{size_download}' "https://embed.reddit.com/$link/") || true
+              echo "HOST embed $link $code title=$(grep -c '<h1' embed.html)"
+              timeout 60 python3 android/app/src/main/assets/yt-dlp --ignore-config --plugin-dirs "$RUNNER_TEMP/plugins" --socket-timeout 8 \
+                --print '%(id)s %(ext)s %(height)s' "https://www.reddit.com/$link/" 2>&1 | cut -c1-200 | head -8 | sed 's/^/HOST /' || true
+            done
+          fi
           python3 .github/fetchy-check/device.py out ${{ matrix.set }} apk/app-x86_64-release.apk
       - uses: actions/upload-artifact@v4
         if: always()

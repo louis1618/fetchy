@@ -352,7 +352,11 @@ void main() {
         ],
         'with-sound': [
           {...format('mute', 1080, 900000), 'silent': true},
-          format('with-sound', 0),
+          {...format('with-sound', 0), 'sound': true},
+        ],
+        'silent-post': [
+          format('unknown', 0),
+          {...format('silent-post', 480), 'silent': true},
         ],
         'resolved': [
           format('manifest', 1080),

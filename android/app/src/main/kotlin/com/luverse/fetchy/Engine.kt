@@ -552,7 +552,9 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                     ext, if (isVideo) "video" else "audio", h, if (merge) 0 else size, merge)
                     .put("selector", selector).put("fps", f.optDouble("fps", 0.0)).put("width", f.optInt("width", 0))
                     .put("bitrate", (1000 * f.optDouble("vbr", f.optDouble("tbr", 0.0))).toLong())
-                    .put("silent", isVideo && f.optString("acodec") == "none" && !merge))
+                    .put("silent", isVideo && f.optString("acodec") == "none" && !merge)
+                    // Codec names are often missing, so this is set only when the site says there is sound.
+                    .put("sound", isVideo && (merge || f.optString("acodec") !in setOf("", "null", "none"))))
                 val source = httpSource(f, entry, if (isVideo) "video" else "audio", platform, root.optBoolean("fetchyRanges"))
                 val audioSource = if (merge) httpSource(audio!!, entry, "audio", platform, root.optBoolean("fetchyRanges")) else null
                 if (source != null) {

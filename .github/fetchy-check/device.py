@@ -83,6 +83,8 @@ def ui():
     rows = []
     for n in root.iter('node'):
         text = (n.get('text') or n.get('content-desc') or '').strip()
+        if not text and n.get('class') == 'android.widget.EditText':
+            text = '[field]'
         b = list(map(int, re.findall(r'\d+', n.get('bounds') or '')))
         if text and len(b) == 4:
             rows.append({'text': text, 'enabled': n.get('enabled') == 'true', 'x': (b[0] + b[2]) // 2, 'y': (b[1] + b[3]) // 2, 'pkg': n.get('package')})
@@ -235,11 +237,11 @@ def library():
     tap(b)
     if b := wait_for('재생', limit=15):
         tap(b)
-        time.sleep(4)
-        # The ten-second clip is still running, or has just finished, when the clock has moved.
+        time.sleep(12)
+        # Reading the screen takes seconds here, so look once the ten-second clip has ended: position, then length.
         times = [r['text'] for r in ui() if re.fullmatch(r'\d+:\d\d', r['text'])]
         step('playing')
-        print('PLAY ' + json.dumps({'clock': times, 'moved': any(t not in ('0:00', '0:10') for t in times)}), flush=True)
+        print('PLAY ' + json.dumps({'clock': times, 'played': bool(times) and '0:00' not in times}), flush=True)
 
 
 def copied():
@@ -248,7 +250,7 @@ def copied():
     sh(f'am start -W -n {PKG}/.MainActivity')
     if b := wait_for('링크 직접 입력'):
         tap(b)
-        if b := wait_for('https://', '주소', limit=10):
+        if b := wait_for('[field]', limit=10):
             tap(b)
         time.sleep(1)
         sh("input text 'https://x.com/carrotsprout_/status/1577924293023133696'")

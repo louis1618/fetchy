@@ -426,7 +426,8 @@ class _FetchyAppState extends State<FetchyApp> with WidgetsBindingObserver {
     int? quality,
   }) {
     final formats = formatsFor(asset, mediaKind);
-    if (formats.any((f) => f['silent'] != true)) {
+    // Sound matters more than size, but only when a version is known to have it.
+    if (formats.any((f) => f['sound'] == true)) {
       formats.removeWhere((f) => f['silent'] == true);
     }
     if (mediaKind == 'video' && quality == null) {
