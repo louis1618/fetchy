@@ -1,18 +1,14 @@
 package com.luverse.fetchy
 
-import android.app.Activity
 import android.content.Context
 import android.net.Uri
-import android.net.http.SslError
-import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
-import android.view.View
-import android.webkit.*
-import android.widget.*
+import android.webkit.CookieManager
 import org.json.JSONObject
 import java.io.File
+import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.security.KeyStore
@@ -41,12 +37,27 @@ class CookieVault(context: Context) {
     private val temps = File(app.noBackupFilesDir, "fetchy-cookie-temp")
 
     /** Cache identity only; never exports cookie contents. */
-    fun revision(): String = synchronized(LOCK) {
-        REGISTRY.keys.joinToString("|") { id ->
-            val file = File(directory, "$id.enc")
-            val backup = File(directory, "$id.enc.bak")
-            "$id:${file.lastModified()}:${file.length()}:${backup.lastModified()}"
+    fun revision(): String = REGISTRY.keys.joinToString("|") { revision(it) }
+    fun revision(id: String): String = synchronized(LOCK) {
+        val file = File(directory, "$id.enc")
+        val backup = File(directory, "$id.enc.bak")
+        "$id:${file.lastModified()}:${file.length()}:${backup.lastModified()}"
+    }
+
+    /** Saves the browser's sign-in; the earlier one comes back when [accept] refuses the new one. */
+    fun replaceFromWebView(platform: String, accept: () -> Boolean): Boolean {
+        val id = platformId(platform)
+        val file = AtomicFile(File(directory, "$id.enc"))
+        val earlier = synchronized(LOCK) { if (exists(id)) file.readFully() else null }
+        saveFromWebView(id)
+        if (accept()) return true
+        synchronized(LOCK) {
+            if (earlier == null) file.delete() else {
+                val stream = file.startWrite()
+                try { stream.write(earlier); file.finishWrite(stream) } catch (error: Exception) { file.failWrite(stream); throw error }
+            }
         }
+        return false
     }
 
     fun import(platform: String, uri: Uri) = synchronized(LOCK) {
@@ -85,6 +96,18 @@ class CookieVault(context: Context) {
             fields[5] == "auth_token" && fields[6].isNotBlank() &&
                 (fields[4] == "0" || fields[4].toLong() > System.currentTimeMillis() / 1000)
         }
+    }
+
+    /** The saved cookies this address would receive from a browser. */
+    fun cookiesFor(platform: String, uri: URI): Map<String, String> = synchronized(LOCK) {
+        val id = platformId(platform)
+        if (!exists(id)) return@synchronized emptyMap()
+        val now = System.currentTimeMillis() / 1000
+        parse(id, decrypt(id)).map { it.removePrefix("#HttpOnly_").split('\t') }.filter { row ->
+            val host = row[0].removePrefix(".")
+            (uri.host == host || (row[1] == "TRUE" && uri.host.endsWith(".$host"))) && uri.path.startsWith(row[2]) &&
+                (row[4] == "0" || row[4].toLong() > now)
+        }.associate { it[5] to it[6] }
     }
 
     fun temporary(platform: String, jobId: String): File? = synchronized(LOCK) {
@@ -202,6 +225,7 @@ class CookieVault(context: Context) {
         private const val MAX = 2 * 1024 * 1024
         private const val KEY_ALIAS = "fetchy.cookie-vault.v1"
         private data class Platform(val domains: List<String>, val urls: List<String>)
+        // WebView exports cookies per exact host, so every API host an extractor signs in to must be listed.
         private val REGISTRY = linkedMapOf(
             "youtube" to Platform(listOf("youtube.com", "google.com"), listOf("https://www.youtube.com/", "https://youtube.com/", "https://accounts.google.com/", "https://www.google.com/")),
             "instagram" to Platform(listOf("instagram.com"), listOf("https://www.instagram.com/", "https://instagram.com/")),
@@ -211,14 +235,14 @@ class CookieVault(context: Context) {
             "threads" to Platform(listOf("threads.com", "threads.net", "instagram.com"), listOf("https://www.threads.com/", "https://www.threads.net/", "https://www.instagram.com/")),
             "reddit" to Platform(listOf("reddit.com"), listOf("https://www.reddit.com/", "https://old.reddit.com/", "https://reddit.com/")),
             "pinterest" to Platform(listOf("pinterest.com", "pinterest.co.kr", "pinterest.jp", "pinterest.co.uk", "pinterest.fr", "pinterest.de"), listOf("https://www.pinterest.com/", "https://www.pinterest.co.kr/")),
-            "twitch" to Platform(listOf("twitch.tv"), listOf("https://www.twitch.tv/", "https://m.twitch.tv/", "https://twitch.tv/")),
+            "twitch" to Platform(listOf("twitch.tv"), listOf("https://www.twitch.tv/", "https://m.twitch.tv/", "https://twitch.tv/", "https://gql.twitch.tv/")),
             "vimeo" to Platform(listOf("vimeo.com"), listOf("https://vimeo.com/", "https://www.vimeo.com/")),
             "soundcloud" to Platform(listOf("soundcloud.com"), listOf("https://soundcloud.com/", "https://www.soundcloud.com/")),
-            "bilibili" to Platform(listOf("bilibili.com", "bilibili.tv", "biliintl.com"), listOf("https://www.bilibili.com/", "https://www.bilibili.tv/")),
+            "bilibili" to Platform(listOf("bilibili.com", "bilibili.tv", "biliintl.com"), listOf("https://www.bilibili.com/", "https://api.bilibili.com/", "https://live.bilibili.com/", "https://api.live.bilibili.com/", "https://www.bilibili.tv/", "https://api.bilibili.tv/")),
             "douyin" to Platform(listOf("douyin.com"), listOf("https://www.douyin.com/")),
             "weibo" to Platform(listOf("weibo.com", "weibo.cn"), listOf("https://weibo.com/", "https://www.weibo.com/", "https://m.weibo.cn/")),
-            "naver" to Platform(listOf("naver.com"), listOf("https://nid.naver.com/", "https://www.naver.com/", "https://tv.naver.com/", "https://chzzk.naver.com/")),
-            "soop" to Platform(listOf("sooplive.com", "afreecatv.com"), listOf("https://www.sooplive.com/", "https://login.sooplive.com/", "https://vod.sooplive.com/", "https://play.sooplive.com/")),
+            "naver" to Platform(listOf("naver.com"), listOf("https://nid.naver.com/", "https://www.naver.com/", "https://tv.naver.com/", "https://chzzk.naver.com/", "https://api.chzzk.naver.com/", "https://apis.naver.com/")),
+            "soop" to Platform(listOf("sooplive.com", "afreecatv.com"), listOf("https://www.sooplive.com/", "https://login.sooplive.com/", "https://vod.sooplive.com/", "https://play.sooplive.com/", "https://live.sooplive.com/", "https://api.m.sooplive.com/")),
             "kakao" to Platform(listOf("kakao.com"), listOf("https://tv.kakao.com/", "https://accounts.kakao.com/", "https://story.kakao.com/")),
             "vk" to Platform(listOf("vk.com", "vk.ru", "vkvideo.ru"), listOf("https://vk.com/", "https://vk.ru/", "https://vkvideo.ru/")),
             "ok" to Platform(listOf("ok.ru", "odnoklassniki.ru"), listOf("https://ok.ru/", "https://www.ok.ru/")),
@@ -249,91 +273,49 @@ class CookieVault(context: Context) {
             return id
         }
         internal fun loginUrl(platform: String) = REGISTRY.getValue(platformId(platform)).urls.first()
+        internal fun signInUrl(platform: String) = when (platform) {
+            "youtube" -> "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
+            "instagram" -> "https://www.instagram.com/accounts/login/"
+            "tiktok" -> "https://www.tiktok.com/login"
+            "x" -> "https://x.com/i/flow/login"
+            "facebook" -> "https://www.facebook.com/login/"
+            "threads" -> "https://www.threads.com/login"
+            "reddit" -> "https://www.reddit.com/login/"
+            "pinterest" -> "https://www.pinterest.com/login/"
+            "twitch" -> "https://www.twitch.tv/login"
+            "vimeo" -> "https://vimeo.com/log_in"
+            "soundcloud" -> "https://soundcloud.com/signin"
+            "bilibili" -> "https://passport.bilibili.com/login"
+            "weibo" -> "https://passport.weibo.com/sso/signin"
+            "naver" -> "https://nid.naver.com/nidlogin.login"
+            "soop" -> "https://login.sooplive.com/afreeca/login.php"
+            "vk" -> "https://m.vk.com/login"
+            "bandcamp" -> "https://bandcamp.com/login"
+            "mixcloud" -> "https://www.mixcloud.com/login/"
+            else -> loginUrl(platform)
+        }
+        /** Cookie headers the in-app browser holds for each address of [platform]. */
+        internal fun browserCookies(platform: String): List<String> =
+            REGISTRY.getValue(platformId(platform)).urls.mapNotNull { CookieManager.getInstance().getCookie(it) }
+        /** Signs [platform] out in the in-app browser, so that the next page asks for an account again. */
+        internal fun clearBrowser(platform: String) {
+            val manager = CookieManager.getInstance()
+            val entry = REGISTRY.getValue(platformId(platform))
+            for (url in entry.urls) {
+                val host = Uri.parse(url).host.orEmpty()
+                for (pair in manager.getCookie(url).orEmpty().split(';')) {
+                    val name = pair.substringBefore('=').trim()
+                    if (name.isEmpty()) continue
+                    // Which host set a cookie is not reported, so each possible scope is cleared.
+                    val scopes = listOf("") + (entry.domains.filter { host == it || host.endsWith(".$it") } + host).distinct().map { "; Domain=$it" }
+                    scopes.forEach { manager.setCookie(url, "$name=; Max-Age=0; Path=/; Secure$it") }
+                }
+            }
+            manager.flush()
+        }
         internal fun allowed(platform: String, host: String): Boolean =
             REGISTRY.getValue(platformId(platform)).domains.any {
                 host.lowercase(Locale.ROOT) == it || host.lowercase(Locale.ROOT).endsWith(".$it")
             }
-    }
-}
-
-/** Launch Intent(context, WebLoginActivity::class.java).putExtra("platform", id).
- * Manifest owner registers .WebLoginActivity exported=false. RESULT_OK means saved;
- * caller refreshes list() in onResume. No JavaScript native bridge.
- */
-class WebLoginActivity : Activity() {
-    private var webView: WebView? = null
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val platform = try { CookieVault.platformId(intent.getStringExtra("platform") ?: "") }
-        catch (_: IllegalArgumentException) { finish(); return }
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val status = TextView(this).apply {
-            visibility = View.GONE
-            setPadding(16, 16, 16, 16)
-        }
-        layout.addView(status)
-        val controls = LinearLayout(this)
-        val save = Button(this).apply { text = "다운로드에 연결" }
-        controls.addView(save, LinearLayout.LayoutParams(0, -2, 1f))
-        controls.addView(Button(this).apply { text = "닫기"; setOnClickListener { finish() } }, LinearLayout.LayoutParams(0, -2, 1f))
-        layout.addView(controls)
-        setContentView(layout)
-        try {
-            val view = WebView(this)
-            webView = view
-            view.settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                allowFileAccess = false
-                allowContentAccess = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                setSupportMultipleWindows(false)
-                javaScriptCanOpenWindowsAutomatically = false
-            }
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
-            fun permitted(url: String): Boolean {
-                val uri = Uri.parse(url)
-                return uri.scheme == "https" && uri.userInfo == null &&
-                    (uri.port == -1 || uri.port == 443) && uri.host?.let { CookieVault.allowed(platform, it) } == true
-            }
-            view.webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = !permitted(request.url.toString())
-                @kotlin.Deprecated("Legacy WebView callback")
-                override fun shouldOverrideUrlLoading(view: WebView, url: String) = !permitted(url)
-                override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-                    handler.cancel()
-                    status.visibility = View.VISIBLE; status.text = "보안 연결에 실패했어요."
-                }
-                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                    if (!permitted(url)) { view.stopLoading(); status.visibility = View.VISIBLE; status.text = "지원하지 않는 주소로 이동할 수 없어요." }
-                }
-            }
-            layout.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
-            view.loadUrl(CookieVault.loginUrl(platform))
-            save.setOnClickListener {
-                save.isEnabled = false
-                try {
-                    CookieVault(this).saveFromWebView(platform)
-                    setResult(RESULT_OK)
-                    finish()
-                } catch (_: Exception) {
-                    status.visibility = View.VISIBLE; status.text = "로그인한 후 다시 연결해 주세요."
-                    save.isEnabled = true
-                }
-            }
-        } catch (_: Exception) {
-            save.isEnabled = false
-            status.visibility = View.VISIBLE; status.text = "로그인 화면을 열 수 없어요. 쿠키 파일을 가져올 수 있습니다."
-        }
-    }
-    override fun onDestroy() {
-        webView?.apply {
-            stopLoading()
-            (parent as? android.view.ViewGroup)?.removeView(this)
-            destroy()
-        }
-        webView = null
-        super.onDestroy()
     }
 }

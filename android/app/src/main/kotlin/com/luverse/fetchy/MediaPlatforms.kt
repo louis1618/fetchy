@@ -8,7 +8,7 @@ private data class MediaPlatform(val label: String, val hosts: List<String>, val
 // Single-post routes only. Multiple assets in one post remain selectable.
 private val mediaPlatforms = listOf(
     MediaPlatform("YouTube", listOf("youtube.com", "youtu.be"), listOf("^/watch/?$", "^/(shorts|live|embed|v)/[^/]+/?$"), listOf("youtu.be")),
-    MediaPlatform("Instagram", listOf("instagram.com"), listOf("^/(?:[^/]+/)?(p|reel|reels|tv)/[^/]+/?$", "^/share/(p|reel)/[^/]+/?$")),
+    MediaPlatform("Instagram", listOf("instagram.com"), listOf("^/(?:[^/]+/)?(p|reel|reels|tv)/[^/]+/?$", "^/share/(p|reel)/[^/]+/?$", "^/s/aGlnaGxpZ2h0O[^/]+/?$")),
     MediaPlatform("Facebook", listOf("facebook.com", "fb.watch"), listOf("^/(watch|reel|share|videos?)(/|$)", "^/[^/]+/(videos|posts)/", "^/(video/video|video|photo|story|permalink)\\.php$", "^/plugins/video\\.php$"), listOf("fb.watch")),
     MediaPlatform("Threads", listOf("threads.com", "threads.net"), listOf("^/@[^/]+/post/[^/]+/?$", "^/t/[^/]+/?$")),
     MediaPlatform("TikTok", listOf("tiktok.com", "tiktokv.com"), listOf("^/@[^/]+/(video|photo)/\\d+/?$", "^/(share/video|embed)/\\d+/?$", "^/t/[^/]+/?$"), listOf("vm.tiktok.com", "vt.tiktok.com")),
@@ -36,7 +36,8 @@ private val mediaPlatforms = listOf(
     MediaPlatform("Flickr", listOf("flickr.com", "flic.kr"), listOf("^/photos/[^/]+/\\d+(/|$)"), listOf("flic.kr")),
     MediaPlatform("Imgur", listOf("imgur.com"), listOf("^/(gallery|a)/[^/]+/?$", "^/[^/]+/?$")),
     MediaPlatform("SoundCloud", listOf("soundcloud.com", "snd.sc"), listOf("^/[^/]+/[^/]+(?:/s-[^/]+)?/?$", "^/tracks/\\d+/?$", "^/player/?$"), listOf("on.soundcloud.com", "snd.sc")),
-    MediaPlatform("Naver TV", listOf("tv.naver.com", "tvcast.naver.com"), listOf("^/(v|embed|l)/\\d+/?$")),
+    MediaPlatform("Naver TV", listOf("tv.naver.com", "tvcast.naver.com", "clip.naver.com", "m.naver.com"),
+        listOf("^/(v|embed|l)/\\d+/?$", "^/contents(/[0-9A-Fa-f]+)?/?$", "^/shorts/?$")),
     MediaPlatform("CHZZK", listOf("chzzk.naver.com"), listOf("^/(video/\\d+|live/[a-f0-9]+)/?$")),
     MediaPlatform("SOOP", listOf("sooplive.com", "afreecatv.com"), listOf("^/(?:PLAYER/STATION|player)/\\d+(?:/catchstory)?/?$", "^/[^/]+(?:/\\d+)?/?$")),
     MediaPlatform("KakaoTV", listOf("tv.kakao.com", "play-tv.kakao.com"), listOf("^/(?:channel/\\d+|embed/player)/cliplink/[^/]+/?$")),

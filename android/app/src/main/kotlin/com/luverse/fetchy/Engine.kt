@@ -19,7 +19,11 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 // Morit media.analysis.engines.runtime._analyze_as_playlist: watch/mix URLs are one video.
@@ -32,12 +36,21 @@ internal fun analyzeAsPlaylist(uri: URI): Boolean {
             (path.trimEnd('/') == "/watch" || listOf("/shorts/", "/live/", "/embed/", "/v/").any { path.startsWith(it) })))
 }
 
+internal fun isLocalAddress(ip: InetAddress): Boolean {
+    val b = ip.address
+    return ip.isAnyLocalAddress || ip.isLoopbackAddress || ip.isLinkLocalAddress || ip.isSiteLocalAddress || ip.isMulticastAddress ||
+        (b.size == 4 && ((b[0].toInt() and 255) == 0 || (b[0].toInt() and 255) >= 224 || ((b[0].toInt() and 255) == 100 && (b[1].toInt() and 255) in 64..127))) ||
+        (b.size == 16 && (b[0].toInt() and 254) == 252)
+}
+
 /** Blocking API: the runner supplies a worker thread and owns persistent job state. */
 class Engine(private val context: Context, private val cookies: CookieVault) {
     internal class Active {
         val canceled = AtomicBoolean(false)
         val started = AtomicBoolean(false)
         @Volatile var connection: HttpURLConnection? = null
+        /** Parallel range requests; [connection] tracks only the latest single request. */
+        val ranges: MutableSet<HttpURLConnection> = ConcurrentHashMap.newKeySet()
         @Volatile var processId: String? = null
         @Volatile var nativeProcess: Process? = null
     }
@@ -47,6 +60,11 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
     private var ffmpegVersion = ""
     @Volatile private var initialized = false
     private val store = Store(context)
+    private val failures = FailureLog(store)
+    private val warm = WarmEngine(context)
+    /** Engine checks still running for a link that was already answered from its public embed. */
+    private val pending = ConcurrentHashMap<String, Pending>()
+    private class Pending(val active: Active, val task: FutureTask<JSONObject>)
 
     private fun initialize() {
         if (initialized) return
@@ -63,7 +81,8 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             }
             bundledHash = digest.digest().joinToString("") { "%02x".format(it) }
             BundledPython.install(context, target, bundledHash)
-            for ((asset, module) in mapOf("fetchy_instagram_story.py" to "fetchy_story.py", "fetchy_photos.py" to "fetchy_photos.py")) {
+            for ((asset, module) in mapOf("fetchy_instagram_story.py" to "fetchy_story.py", "fetchy_photos.py" to "fetchy_photos.py",
+                "fetchy_posts.py" to "fetchy_posts.py")) {
                 val extractor = File(context.noBackupFilesDir, "fetchy-extractors/instagram/yt_dlp_plugins/extractor/$module")
                 val code = context.assets.open(asset).use { it.readBytes() }
                 if (!extractor.isFile || !extractor.readBytes().contentEquals(code)) {
@@ -78,25 +97,38 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         }
     }
 
+    /** Reading versions starts two processes, so do it once per installed bundle instead of beside the first check. */
     private fun versions() = synchronized(INIT_LOCK) {
         if (version.isEmpty()) {
+            val saved = context.getSharedPreferences("engine-versions", Context.MODE_PRIVATE)
+            val installed = "$bundledHash:${context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime}"
+            if (saved.getString("installed", null) == installed) {
+                ffmpegVersion = saved.getString("ffmpeg", "").orEmpty()
+                version = saved.getString("ytDlp", "").orEmpty()
+                if (version.isNotEmpty()) return@synchronized
+            }
             val detected = YoutubeDL.execute(YoutubeDLRequest(emptyList<String>()).addOption("--version")).out.trim()
             ffmpegVersion = native("libffmpeg.so", listOf("-version"), Active(), 20000).second.lineSequence().firstOrNull().orEmpty()
             version = detected
+            saved.edit().putString("installed", installed).putString("ytDlp", version).putString("ffmpeg", ffmpegVersion).apply()
         }
     }
 
+    /** Start the engine process ahead of a link. Safe to call often. */
+    fun warmUp() { if (initialized) warm.prepare() }
+
     fun info(): JSONObject = try {
         initialize()
+        warm.prepare()
         versions()
         JSONObject().put("status", "ready").put("engine", "local").put("ytDlp", version)
             .put("python", "3.12").put("wrapper", "0.18.1").put("bundleSha256", bundledHash).put("ffmpegVersion", ffmpegVersion).put("quickjsVersion", "QuickJS-NG 0.17.0")
             .put("ffmpeg", File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so").canExecute())
             .put("quickjs", File(context.applicationInfo.nativeLibraryDir, "libfetchyqjs.so").canExecute())
             .put("ffprobe", File(context.applicationInfo.nativeLibraryDir, "libffprobe.so").canExecute())
-    } catch (_: Exception) { JSONObject().put("status", "unavailable").put("error", "Bundled media engine could not initialize") }
+    } catch (e: Exception) { failures.record("engine_start", "", e); JSONObject().put("status", "unavailable").put("error", "Bundled media engine could not initialize") }
 
-    private fun request(url: String?, analysis: Boolean = false): YoutubeDLRequest {
+    private fun request(url: String?, analysis: Boolean = false, scripts: Boolean = true): YoutubeDLRequest {
         val cache = File(context.noBackupFilesDir, "extractor-cache")
         // The wrapper disables yt-dlp's player/EJS cache unless --cache-dir is explicit.
         // Keep reusable public player processing, without reducing clients or formats.
@@ -114,7 +146,10 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             .addOption("--plugin-dirs", File(context.noBackupFilesDir, "fetchy-extractors").absolutePath)
             .addOption("--socket-timeout", if (analysis) 8 else 20).addOption("--retries", if (analysis) 1 else 3)
             .addOption("--extractor-retries", if (analysis) 0 else 3)
-            .addOption("--js-runtimes", "quickjs:${File(context.applicationInfo.nativeLibraryDir, "libfetchyqjs.so").absolutePath}")
+        // The wrapper appends its own QuickJS and the last value wins; commands follow all options.
+        // Without any runtime yt-dlp also skips starting each one just to read its version.
+        req.addCommands(if (scripts) listOf("--js-runtimes", "quickjs:${File(context.applicationInfo.nativeLibraryDir, "libfetchyqjs.so").absolutePath}")
+            else listOf("--no-js-runtimes"))
         return req
     }
 
@@ -143,7 +178,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             if (cached != null && System.currentTimeMillis() - cached.optLong("createdAt") in 0 until 600000) {
                 return cached.getJSONObject("preview").put("sourceUrl", rawUrl.trim())
             }
-            val uri = checkedUrl(canonical)
+            val uri = resolveShared(checkedUrl(canonical), a)
             val platform = mediaPlatform(uri)
             // Stories use authenticated extraction. Public post embeds cannot preview them.
             if (isInstagramStory(uri)) return null
@@ -223,9 +258,9 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             checkCanceled(a)
             val url = rawUrl.trim()
             val revision = cookies.revision()
-            val key = hash("9:${canonicalMediaUrl(url)}:$revision:$fullFormats")
+            val key = hash("10:${canonicalMediaUrl(url)}:$revision:$fullFormats")
             val cached = store.get("analysisCache", key)
-            if (cached != null && System.currentTimeMillis() - cached.optLong("createdAt") in 0 until 120000) {
+            if (cached != null && System.currentTimeMillis() - cached.optLong("createdAt") in 0 until 600000) {
                 Log.i("FetchyAnalysis", "cache_hit elapsedMs=${SystemClock.elapsedRealtime() - start}")
                 return cached.getJSONObject("analysis").put("sourceUrl", url)
             }
@@ -248,18 +283,19 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         File(context.noBackupFilesDir, "subtitle-sources").deleteRecursively()
     }
 
+    /** Share links hold a token instead of the post address; the site redirects to the real one. */
+    private fun resolveShared(uri: URI, a: Active): URI {
+        fun shared(link: URI) = link.host in setOf("v.douyin.com", "naver.me") || (mediaPlatform(link) == "Instagram" && link.path.startsWith("/share/"))
+        if (!shared(uri)) return uri
+        val connection = connect(uri.toString(), JSONObject().put("User-Agent", "Mozilla/5.0"), a, 3000)
+        try {
+            return checkedUrl(canonicalMediaUrl(connection.url.toString())).also { require(!shared(it)) { "Shared post redirect is unavailable" } }
+        } finally { connection.disconnect(); a.connection = null }
+    }
+
     private fun analyzeInternal(rawUrl: String, running: Active?, fullFormats: Boolean = false): JSONObject {
-        var uri = checkedUrl(canonicalMediaUrl(rawUrl))
-        var platform = mediaPlatform(uri)
-        if ((platform == "Instagram" && uri.path.startsWith("/share/")) || uri.host == "v.douyin.com") {
-            val a = running ?: Active()
-            val connection = connect(uri.toString(), JSONObject().put("User-Agent", "Mozilla/5.0"), a, 3000)
-            try {
-                uri = checkedUrl(canonicalMediaUrl(connection.url.toString()))
-                platform = mediaPlatform(uri)
-                require(!uri.path.startsWith("/share/") && uri.host != "v.douyin.com") { "Shared post redirect is unavailable" }
-            } finally { connection.disconnect(); a.connection = null }
-        }
+        val uri = resolveShared(checkedUrl(canonicalMediaUrl(rawUrl)), running ?: Active())
+        val platform = mediaPlatform(uri)
         if (extension(uri.path) in MEDIA_EXTENSIONS) {
             val a = running ?: Active()
             val conn = connect(uri.toString(), JSONObject(), a)
@@ -280,45 +316,97 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                         .put("thumbnail", if (kind(ext) == "image") uri.toString() else "").put("formats", formats)))
             } finally { conn.disconnect(); a.connection = null }
         }
-        // Morit tries FxTwitter first. Only the public post ID goes to this API;
+        // Morit tries FxTwitter first. Only the public post ID goes to these lookups;
         // cookies remain local and every download still uses the original CDN.
         val xPost = platform == "X (Twitter)" && Regex("/status(?:es)?/\\d+").containsMatchIn(uri.path)
         val authenticatedX = xPost && cookies.hasXSession()
         if (xPost) {
             val a = running ?: Active()
             try { return analyzeX(uri, a) }
-            catch (_: Exception) { checkCanceled(a); Log.i("FetchyAnalysis", "x_metadata_fallback") }
+            catch (e: Exception) { checkCanceled(a); Log.i("FetchyAnalysis", "x_metadata_fallback"); failures.record("x_lookup", platform, e) }
         }
         initialize()
-        fun extract(api: String = "", source: URI = uri, useCookies: Boolean = api != "syndication"): JSONObject {
-            val req = request(source.toString(), analysis = true).addOption("--dump-single-json").addOption("--skip-download")
-            if (!xPost) req.addOption("--ignore-no-formats-error")
+        val quickYouTube = platform == "YouTube" && !analyzeAsPlaylist(uri) && !fullFormats
+        fun extract(api: String = "", source: URI = uri, useCookies: Boolean = api != "syndication",
+            quick: Boolean = false, owner: Active = running ?: Active()): JSONObject {
+            val req = request(source.toString(), analysis = true, scripts = !quick).addOption("--dump-single-json").addOption("--skip-download")
+                // We list every format ourselves; the default choice would start FFmpeg to see if it can merge.
+                .addOption("-f", "b/bv/ba")
+            // The HLS list costs a request and repeats the same qualities without the fast range transfer.
+            // YouTube reports its bot and login checks this way; keep that reason instead of "no formats".
+            if (!xPost && platform != "YouTube") req.addOption("--ignore-no-formats-error")
+            if (quick) req.addOption("--extractor-args", "youtube:player_client=visionos;player_skip=js;skip=hls,dash")
             if (analyzeAsPlaylist(uri)) req.addOption("--yes-playlist").addOption("--playlist-end", 100)
             else req.addOption("--no-playlist")
             if (api.isNotEmpty()) req.addOption("--extractor-args", "twitter:api=$api")
-            return JSONObject(execute(req, running ?: Active(), "analysis-${UUID.randomUUID()}", uri.toString(),
-                useCookies = useCookies, timeoutMs = 30000).out)
+            return JSONObject(execute(req, owner, "analysis-${UUID.randomUUID()}", uri.toString(),
+                useCookies = useCookies, timeoutMs = ANALYSIS_LIMIT_MS).out)
         }
         if (xPost && !authenticatedX) {
             try { return parseExtractedMedia(uri, platform, extract("syndication"), "syndication") }
-            catch (_: Exception) { running?.let(::checkCanceled) }
+            catch (e: Exception) { running?.let(::checkCanceled); failures.record("x_public", platform, e) }
+        }
+        if (quickYouTube) {
+            // This client lists every quality without solving YouTube's JavaScript, which takes about
+            // ten seconds. It has no account support, so private and restricted videos continue below.
+            try {
+                val root = extract(useCookies = false, quick = true).put("fetchyRanges", true)
+                if (!root.optBoolean("is_live")) return parseExtractedMedia(uri, platform, root)
+            } catch (e: Exception) { running?.let(::checkCanceled); failures.record("youtube_quick", platform, e) }
         }
         val instagramPost = platform == "Instagram" && !isInstagramStory(uri) && !fullFormats
+        var engineCheck: Pending? = null
+        if (instagramPost) {
+            val a = running ?: Active()
+            val started = SystemClock.elapsedRealtime()
+            fun startCheck() = Active().let { own ->
+                Pending(own, FutureTask { parseExtractedMedia(uri, platform, extract(owner = own)) }).also {
+                    Thread(it.task, "fetchy-instagram").apply { isDaemon = true; start() }
+                }
+            }
+            // A reel is always a video, so its better formats are needed whatever the embed says.
+            if (Regex("instagram\\.com/(?:[^/?#]+/)?(?:reels?|tv)/").containsMatchIn(rawUrl)) engineCheck = startCheck()
+            val embed = try { analyzeInstagram(uri, a) } catch (e: Exception) {
+                if (a.canceled.get()) engineCheck?.let(::stop)
+                checkCanceled(a); failures.record("instagram_embed", platform, e); null
+            }
+            if (embed != null) {
+                val assets = embed.getJSONArray("assets")
+                // Embedded photos are the originals, and the media API caps them at the same size or smaller.
+                if ((0 until assets.length()).all { assets.getJSONObject(it).getString("kind") == "image" }) {
+                    engineCheck?.let(::stop); return embed
+                }
+                val check = engineCheck ?: startCheck()
+                val result = try { await(check, a, INSTAGRAM_WAIT_MS - (SystemClock.elapsedRealtime() - started)) }
+                    catch (e: Exception) { checkCanceled(a); failures.record("engine", platform, e); return embed }
+                if (result != null) return result.also { preferLargerInstagramPhotos(uri, it, a, embed) }
+                // Show the post now. The download takes the better stream once the check has finished.
+                pending.values.forEach(::stop); pending.clear()
+                pending[instagramKey(uri)] = check
+                return withAutomaticQuality(embed)
+            }
+        }
         val analysis = try {
-            parseExtractedMedia(uri, platform, extract())
+            engineCheck?.let { await(it, running ?: Active(), ANALYSIS_LIMIT_MS) ?: throw IOException("Media analysis timed out") }
+                ?: parseExtractedMedia(uri, platform, extract())
         } catch (error: Exception) {
             running?.let(::checkCanceled)
+            // The fallbacks below may succeed; keep the first reason for diagnostics either way.
+            if (platform in setOf("Instagram", "Vimeo")) failures.record("engine", platform, error)
             if (platform == "Instagram" && (!isInstagramStory(uri) || uri.path.startsWith("/stories/highlights/")) &&
                 cookies.list().any { it.optString("platform") == "instagram" && it.optInt("activeCount") > 0 }) {
                 try {
                     return parseExtractedMedia(uri, platform, extract(useCookies = false)).also {
                         if (instagramPost) preferLargerInstagramPhotos(uri, it, running ?: Active())
                     }
-                } catch (_: Exception) { running?.let(::checkCanceled) }
+                } catch (e: Exception) { running?.let(::checkCanceled); failures.record("instagram_signed_out", platform, e) }
             }
-            if (instagramPost) {
-                try { return analyzeInstagram(uri, running ?: Active()) }
-                catch (_: Exception) { running?.let(::checkCanceled) }
+            if (isInstagramStory(uri) && FailureKind.from(error) != FailureKind.MISSING) {
+                try { return analyzeStory(uri, running ?: Active()) }
+                catch (e: Exception) {
+                    running?.let(::checkCanceled); failures.record("instagram_story", platform, e)
+                    if (FailureKind.from(e) == FailureKind.MISSING) throw safeError(e, running)
+                }
             }
             vimeoPlayerUrl(uri)?.let { player ->
                 try {
@@ -340,7 +428,59 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         return URI("https://player.vimeo.com/video/$id")
     }
 
-    private fun preferLargerInstagramPhotos(uri: URI, analysis: JSONObject, a: Active) {
+    private fun instagramKey(uri: URI) = uri.path.trim('/').substringAfter('/').substringBefore('/')
+
+    private fun stop(check: Pending) {
+        check.active.canceled.set(true); check.task.cancel(true); check.active.processId?.let(::destroy)
+    }
+
+    /** Null when the time runs out; the check itself keeps running. */
+    private fun await(check: Pending, a: Active, limitMs: Long): JSONObject? {
+        val until = SystemClock.elapsedRealtime() + limitMs
+        while (true) {
+            if (a.canceled.get() || Thread.currentThread().isInterrupted) { stop(check); checkCanceled(a) }
+            val left = until - SystemClock.elapsedRealtime()
+            if (left <= 0 && !check.task.isDone) return null
+            try { return check.task.get(left.coerceIn(1, 100), TimeUnit.MILLISECONDS) }
+            catch (_: java.util.concurrent.TimeoutException) { /* Poll so cancellation stays immediate. */ }
+            catch (e: java.util.concurrent.ExecutionException) { throw e.cause as? Exception ?: e }
+        }
+    }
+
+    private fun withAutomaticQuality(embed: JSONObject): JSONObject {
+        val assets = embed.getJSONArray("assets")
+        for (i in 0 until assets.length()) {
+            val asset = assets.getJSONObject(i)
+            if (asset.getString("kind") != "video") continue
+            val formats = asset.getJSONArray("formats")
+            val rows = (0 until formats.length()).map(formats::getJSONObject)
+            val automatic = format("automatic", "설정 화질 자동 선택", "mp4", "video", 0, 0, true).put("automatic", true)
+                .put("originalFallback", JSONObject(rows.first().toString()))
+            asset.put("formats", JSONArray(listOf(automatic) + rows))
+        }
+        return embed
+    }
+
+    /** The finished background check for this post, reduced to the format the quality setting asks for. */
+    private fun pendingVideo(job: JSONObject, quality: Int, a: Active): JSONObject? {
+        val uri = URI(canonicalMediaUrl(job.getString("sourceUrl")))
+        val check = pending.remove(instagramKey(uri)) ?: return null
+        val asset = job.getJSONObject("asset")
+        val result = try { await(check, a, 15000) } catch (_: Exception) { checkCanceled(a); null }
+        if (result == null) { stop(check); return null }
+        val assets = result.getJSONArray("assets")
+        val rows = (0 until assets.length()).map(assets::getJSONObject)
+        val match = rows.firstOrNull { it.optString("extractorId").isNotEmpty() && it.optString("extractorId") == asset.optString("extractorId") }
+            ?: rows.singleOrNull() ?: return null
+        val formats = match.getJSONArray("formats")
+        val videos = (0 until formats.length()).map(formats::getJSONObject)
+            .filter { it.optString("kind") == "video" && it.optInt("height") > 0 && !it.optBoolean("silent") }
+        val chosen = automaticVideo(videos.map { it.optInt("height") to it.optLong("bitrate") }, quality)?.let(videos::get) ?: return null
+        asset.put("resolvedInfo", match.optString("resolvedInfo")).put("extractorId", match.optString("extractorId"))
+        return chosen
+    }
+
+    private fun preferLargerInstagramPhotos(uri: URI, analysis: JSONObject, a: Active, known: JSONObject? = null) {
         fun photos(result: JSONObject): List<JSONObject> {
             val assets = result.getJSONArray("assets")
             return (0 until assets.length()).map(assets::getJSONObject).filter { it.optString("kind") == "image" }
@@ -349,7 +489,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         val originals = photos(analysis)
         if (originals.isEmpty()) return
         // Public embeds sometimes expose the uncapped source while the media API caps photos at 1080px.
-        val embed = try { photos(analyzeInstagram(uri, a)).associateBy { it.optString("extractorId") } }
+        val embed = try { photos(known ?: analyzeInstagram(uri, a)).associateBy { it.optString("extractorId") } }
         catch (_: Exception) { checkCanceled(a); return }
         for (asset in originals) {
             val id = asset.optString("extractorId").takeIf { it.isNotBlank() } ?: continue
@@ -374,10 +514,10 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 val v = f.optString("vcodec").takeUnless { it in setOf("", "null") }
                 val ac = f.optString("acodec").takeUnless { it in setOf("", "null") }
                 val ext = f.optString("ext")
-                // Naver exposes dimensions/bitrates but omits codec names. Explicit "none" still wins.
-                val video = if (v != null) v != "none" else ext in setOf("mp4", "webm", "mkv", "mov", "ts", "avi") &&
-                    (f.optInt("height") > 0 || (platform == "Instagram" && entry.optDouble("duration", 0.0) > 0))
-                val audio = if (ac != null) ac != "none" else f.optDouble("abr", 0.0) > 0 ||
+                // Many sites omit codec names, some also dimensions (LinkedIn, Telegram). As in yt-dlp, a missing
+                // name means unknown, not absent; only an explicit "none" does. finish() checks the saved file.
+                val video = if (v != null) v != "none" else ext in setOf("mp4", "webm", "mkv", "mov", "ts", "avi")
+                val audio = if (ac != null) ac != "none" else (v == null && video) || f.optDouble("abr", 0.0) > 0 ||
                     (v == "none" && (ext in setOf("m4a", "mp3", "opus", "ogg", "wav", "flac", "aac") ||
                         f.optString("protocol") in setOf("m3u8", "m3u8_native")))
                 return video to audio
@@ -419,12 +559,15 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                     ext, if (isVideo) "video" else "audio", h, if (merge) 0 else size, merge)
                     .put("selector", selector).put("fps", f.optDouble("fps", 0.0)).put("width", f.optInt("width", 0))
                     .put("bitrate", (1000 * f.optDouble("vbr", f.optDouble("tbr", 0.0))).toLong())
-                    .put("silent", isVideo && f.optString("acodec") == "none" && !merge))
-                val source = httpSource(f, entry, if (isVideo) "video" else "audio", platform)
-                val audioSource = if (merge) httpSource(audio!!, entry, "audio", platform) else null
+                    .put("silent", isVideo && f.optString("acodec") == "none" && !merge)
+                    // Codec names are often missing, so this is set only when the site says there is sound.
+                    .put("sound", isVideo && (merge || f.optString("acodec") !in setOf("", "null", "none"))))
+                val source = httpSource(f, entry, if (isVideo) "video" else "audio", platform, root.optBoolean("fetchyRanges"))
+                val audioSource = if (merge) httpSource(audio!!, entry, "audio", platform, root.optBoolean("fetchyRanges")) else null
                 if (source != null) {
                     val selected = fs.getJSONObject(fs.length() - 1)
                     if (!merge) selected.put("directUrl", source.getString("directUrl")).put("headers", source.getJSONObject("headers"))
+                        .also { if (source.has("rangeSize")) it.put("rangeSize", source.getLong("rangeSize")) }
                     else if (audioSource != null) selected.put("directSources", JSONArray().put(source).put(audioSource))
                 }
                 if (!isVideo || (audio == null && isVideo && isAudio)) for (out in listOf("m4a", "mp3", "opus")) {
@@ -432,6 +575,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                         .put("selector", id).put("extractAudio", true)
                     if (source != null) converted.put("directUrl", source.getString("directUrl")).put("headers", source.getJSONObject("headers"))
                         .put("sourceExt", source.getString("ext")).put("inputKind", if (isVideo) "video" else "audio")
+                        .also { if (source.has("rangeSize")) it.put("rangeSize", source.getLong("rangeSize")) }
                     fs.put(converted)
                 }
             }
@@ -509,10 +653,12 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         } ?: throw IOException("Selected subtitle language is unavailable")
     }
 
-    private fun httpSource(format: JSONObject, entry: JSONObject, kind: String, platform: String): JSONObject? {
-        // GVS request rules and TikTok's session cookies require the existing extractor transport.
-        // Public previews remain fast; do not substitute an unreliable plain HTTP transfer.
-        if (platform in setOf("YouTube", "TikTok")) return null
+    private fun httpSource(format: JSONObject, entry: JSONObject, kind: String, platform: String, ranges: Boolean): JSONObject? {
+        // TikTok's session cookies require the existing extractor transport.
+        if (platform == "TikTok") return null
+        // YouTube slows one long request to playback speed, but serves short ranges at full speed.
+        val size = format.optLong("filesize", -1)
+        if (platform == "YouTube" && (!ranges || size <= 0 || format.optString("protocol") != "https")) return null
         if (format.optString("cookies").isNotBlank() || entry.optString("cookies").isNotBlank()) return null
         if (format.optString("protocol") !in setOf("http", "https") || format.optString("ext") !in MEDIA_EXTENSIONS) return null
         val headers = format.optJSONObject("http_headers") ?: entry.optJSONObject("http_headers") ?: JSONObject()
@@ -520,7 +666,8 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         val url = runCatching { URI(format.getString("url")) }.getOrNull() ?: return null
         if (url.scheme !in setOf("http", "https") || url.host.isNullOrBlank() || url.rawUserInfo != null || url.port !in listOf(-1, 80, 443)) return null
         return JSONObject().put("directUrl", url.toString()).put("headers", publicHeaders(headers)).put("kind", kind)
-            .put("ext", format.getString("ext")).put("sizeBytes", format.optLong("filesize", -1))
+            .put("ext", format.getString("ext")).put("sizeBytes", size)
+            .also { if (platform == "YouTube") it.put("rangeSize", size) }
     }
 
     private fun analyzeInstagram(uri: URI, a: Active): JSONObject {
@@ -617,7 +764,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         if (!key.matches(Regex("[a-f0-9]{64}"))) return null
         val file = File(context.noBackupFilesDir, "resolved-media/$key.json")
         val wrapper = synchronized(INFO_LOCK) { JSONObject(file.readText()) }
-        require(System.currentTimeMillis() - wrapper.getLong("createdAt") in 0 until 120000)
+        require(System.currentTimeMillis() - wrapper.getLong("createdAt") in 0 until 3600000)
         require(wrapper.getString("source") == hash(canonicalMediaUrl(job.getString("sourceUrl"))) && wrapper.getString("cookies") == cookies.revision())
         val info = wrapper.getJSONObject("info")
         require(info.getString("id") == job.getJSONObject("asset").getString("extractorId"))
@@ -631,22 +778,59 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
     private fun analyzeX(uri: URI, a: Active): JSONObject {
         val status = Regex("/status(?:es)?/(\\d+)(?:/|$)").find(uri.path)?.groupValues?.get(1)
             ?: throw IOException("X post ID is missing")
-        val conn = connect("https://api.fxtwitter.com/i/status/$status",
-            JSONObject().put("Accept", "application/json").put("User-Agent", "Fetchy/1.0"), a, 5000)
+        fun lookup(name: String, read: (JSONObject) -> JSONObject): Pending = Active().let { own ->
+            Pending(own, FutureTask { parseXMedia(uri, read(publicJson("https://api.$name.com/i/status/$status", own, 4000))).put("analysisProvider", name) }).also {
+                Thread(it.task, "fetchy-x").apply { isDaemon = true; start() }
+            }
+        }
+        // X hides sensitive posts from visitors, so for those these two are the only public answers.
+        // Ad blockers and some networks refuse one of them, or never answer; the second one does not wait for that.
+        // Only the first one lists every quality, so its answer is preferred while it is not late.
+        val began = SystemClock.elapsedRealtime()
+        fun spent() = SystemClock.elapsedRealtime() - began
+        val first = lookup("fxtwitter") { it }
+        val open = mutableListOf(first)
+        var second: Pending? = null
+        var spare: JSONObject? = null
+        var error: Exception = IOException("X metadata request timed out")
         try {
-            if (conn.responseCode != 200) throw IOException("X metadata HTTP request failed (${conn.responseCode})")
-            val bytes = conn.inputStream.use { input ->
+            while (spent() < X_LOOKUP_LIMIT_MS) {
+                for (check in open.toList()) {
+                    try {
+                        val answer = await(check, a, 50) ?: continue
+                        if (check === first) return answer
+                        spare = answer; open.remove(check)
+                    } catch (e: Exception) {
+                        checkCanceled(a)
+                        error = e; open.remove(check)
+                        if (check === first) failures.record("x_first_lookup", "X (Twitter)", e)
+                    }
+                }
+                spare?.let { if (first !in open || spent() > X_PREFERRED_MS) return it }
+                if (second == null && (open.isEmpty() || spent() > X_HEAD_START_MS)) {
+                    second = lookup("vxtwitter", ::vxTweet).also { open.add(it) }
+                } else if (open.isEmpty()) break
+            }
+            throw error
+        } finally { open.forEach(::stop) }
+    }
+
+    private fun publicJson(url: String, a: Active, timeoutMs: Int, headers: JSONObject = JSONObject().put("User-Agent", "Fetchy/1.0")): JSONObject {
+        val conn = connect(url, headers.put("Accept", "application/json"), a, timeoutMs)
+        try {
+            if (conn.responseCode != 200) throw IOException("Metadata HTTP request failed (HTTP Error ${conn.responseCode})")
+            val text = conn.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 while (true) {
                     checkCanceled(a)
                     val n = input.read(buffer); if (n < 0) break
-                    require(out.size() + n <= 1048576) { "X metadata response is too large" }
+                    require(out.size() + n <= 4194304) { "Metadata response is too large" }
                     out.write(buffer, 0, n)
                 }
                 out.toString("UTF-8")
             }
-            return parseXMedia(uri, JSONObject(bytes))
+            return JSONObject(text)
         } finally { conn.disconnect(); a.connection = null }
     }
 
@@ -659,15 +843,15 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             ?: throw IOException("X post ID is missing")
         require(tweet.optString("id") == status) { "X metadata post ID does not match" }
         val title = tweet.optString("text").ifBlank { "X $status" }
-        val all = tweet.optJSONObject("media")?.optJSONArray("all") ?: JSONArray()
         val requested = Regex("/(video|photo)/(\\d+)/?$").find(uri.path)
-        val items = (0 until all.length()).mapNotNull { all.optJSONObject(it) }.filter {
-            when (requested?.groupValues?.get(1)) {
-                "photo" -> it.optString("type") == "photo"
-                "video" -> it.optString("type") in setOf("video", "gif")
-                else -> true
-            }
-        }.let { list -> if (requested == null) list else listOfNotNull(list.getOrNull(requested.groupValues[2].toInt() - 1)) }
+        val listed = xPostMedia(tweet)
+        // X numbers photos and videos together: /video/2 is the second item of the post, not its second video.
+        val items = if (requested == null) listed else {
+            val types = if (requested.groupValues[1] == "photo") setOf("photo") else setOf("video", "gif")
+            val index = (requested.groupValues[2].toIntOrNull() ?: 0) - 1
+            listOfNotNull(listed.getOrNull(index)?.takeIf { it.optString("type") in types }
+                ?: listed.filter { it.optString("type") in types }.getOrNull(index))
+        }
         val assets = JSONArray()
         for (item in items) {
             val type = item.optString("type")
@@ -693,7 +877,9 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 val videos = variants.map { (url, variant) ->
                     val size = Regex("/vid/(?:[A-Za-z0-9_-]+/)?(\\d+)x(\\d+)/").find(URI(url).path)
                     val width = size?.groupValues?.get(1)?.toIntOrNull() ?: item.optInt("width")
-                    val height = size?.groupValues?.get(2)?.toIntOrNull() ?: item.optInt("height")
+                    val tall = size?.groupValues?.get(2)?.toIntOrNull() ?: item.optInt("height")
+                    // "1080p" names the shorter side, also for portrait videos.
+                    val height = if (width > 0 && tall > 0) minOf(width, tall) else tall
                     format("mp4-${shortHash(URI(url).path)}", if (height > 0) "${height}p" else "Original", "mp4", "video", height, 0, false)
                         .put("width", width).put("bitrate", variant.optLong("bitrate")).put("directUrl", url)
                 }.sortedWith(compareByDescending<JSONObject> { it.optInt("height") }.thenByDescending { it.optLong("bitrate") })
@@ -715,6 +901,62 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         }
         if (assets.length() == 0) throw IOException("No supported X media")
         return result(uri.toString(), "X (Twitter)", title, assets).put("analysisProvider", "fxtwitter")
+    }
+
+    /** A second way to a story for a signed-in account: the page's own requests, sent as the browser that signed in. */
+    private fun analyzeStory(uri: URI, a: Active): JSONObject {
+        val (owner, story) = Regex("^/stories/([A-Za-z0-9._]+)(?:/(\\d+))?/?$").matchEntire(uri.path)!!.destructured
+        val api = "https://www.instagram.com/api/v1"
+        val cookie = cookies.cookiesFor("instagram", URI("$api/"))
+        if (cookie["sessionid"].isNullOrBlank()) throw IOException("login required")
+        val browser = runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault("Mozilla/5.0")
+        fun ask(path: String): JSONObject {
+            val headers = JSONObject().put("User-Agent", browser).put("X-IG-App-ID", "936619743392459").put("X-Requested-With", "XMLHttpRequest")
+                .put("Referer", uri.toString()).put("Cookie", cookie.entries.joinToString("; ") { "${it.key}=${it.value}" })
+            cookie["csrftoken"]?.let { headers.put("X-CSRFToken", it) }
+            return publicJson("$api/$path", a, 8000, headers)
+        }
+        fun reel(id: String) = ask("feed/reels_media/?reel_ids=${java.net.URLEncoder.encode(id, "UTF-8")}").optJSONObject("reels")?.optJSONObject(id)
+        val rows = when {
+            owner == "highlights" -> {
+                val all = reel("highlight:$story")?.optJSONArray("items").objects()
+                val wanted = query(uri)["story_media_id"]
+                all.filter { it.optString("pk") == wanted }.ifEmpty { all }
+            }
+            story.isNotEmpty() -> ask("media/$story/info/").optJSONArray("items").objects()
+                .filter { it.optJSONObject("user")?.optString("username").equals(owner, true) }
+            else -> {
+                val id = ask("users/web_profile_info/?username=$owner").optJSONObject("data")?.optJSONObject("user")?.optString("id").orEmpty()
+                require(id.isNotEmpty() && id.all(Char::isDigit)) { "Story owner is unavailable" }
+                reel(id)?.optJSONArray("items").objects()
+            }
+        }
+        val items = storyItems(rows).take(100)
+        if (items.isEmpty()) throw IOException("Story not found or expired")
+        val title = "Instagram · ${rows.firstNotNullOfOrNull { it.optJSONObject("user")?.optString("username")?.takeIf(String::isNotBlank) } ?: owner}"
+        val assets = JSONArray()
+        for ((index, item) in items.withIndex()) {
+            val url = instagramMediaUri(item.url).toString()
+            val headers = JSONObject().put("Referer", "https://www.instagram.com/")
+            val height = minOf(item.width, item.height)
+            val fs = JSONArray()
+            if (item.video) {
+                fs.put(format("story-video", if (height > 0) "${height}p" else "Original", "mp4", "video", height, 0, false)
+                    .put("width", item.width).put("directUrl", url).put("headers", headers))
+                for (ext in listOf("m4a", "mp3", "opus")) fs.put(format("story-audio-$ext", ext.uppercase(), ext, "audio", 0, 0, false)
+                    .put("directUrl", url).put("headers", headers).put("extractAudio", true).put("sourceExt", "mp4").put("inputKind", "video"))
+            } else {
+                val ext = extension(URI(url).path).takeIf { it in IMAGE_EXTENSIONS } ?: "jpg"
+                fs.put(format("story-image", "Original", ext, "image", item.height, 0, false).put("width", item.width).put("directUrl", url).put("headers", headers))
+            }
+            assets.put(JSONObject().put("id", "story-${item.id}").put("extractorId", instagramExtractorId(item.id)).put("title", title)
+                .put("kind", if (item.video) "video" else "image").put("formats", fs).put("thumbnail", PreviewMetadata.safeImage(item.thumbnail))
+                .put("duration", item.duration).put("playlistIndex", if (items.size == 1) 0 else index + 1)
+                .put("width", item.width).put("height", item.height).also { asset ->
+                    sourceMediaDate(item.takenAt)?.let { asset.put("sourceTimestamp", it) }
+                })
+        }
+        return result(uri.toString(), "Instagram", title, assets).put("analysisProvider", "instagram_story")
     }
 
     private fun shortHash(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
@@ -752,7 +994,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 require(job.optString("platform") == "Instagram" && selected.optString("kind") == "video")
                 initialize()
                 val fallback = selected.optJSONObject("originalFallback")
-                val resolved = try {
+                val resolved = pendingVideo(job, settings.optInt("quality", 1080), a) ?: try {
                     val req = request(job.getString("sourceUrl"), true).addOption("--dump-single-json").addOption("--skip-download")
                         .addOption("-f", automaticVideoSelector(settings.optInt("quality", 1080)))
                         .addOption("--format-sort", automaticVideoSort(settings.optInt("quality", 1080))).addOption("--format-sort-force")
@@ -782,7 +1024,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 return output
             }
             if (selected.optString("directUrl").isNotEmpty() || selected.has("directSources")) {
-                val source = try { downloadSources(selected, workDir, a, onProgress) }
+                val source = try { downloadSources(selected, workDir, a, settings, onProgress) }
                 catch (e: Expired) {
                     checkCanceled(a)
                     val raw = job.getString("sourceUrl")
@@ -791,7 +1033,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                         (job.optString("platform") == "Instagram" && !selection.has("selector") &&
                             selection.optString("id") in setOf("original", "automatic"))
                     val fresh = (if (fromEmbed) analyzeInstagram(checkedUrl(canonicalMediaUrl(raw)), a)
-                        else analyzeInternal(raw, a, fullFormats = selection.has("selector"))).getJSONArray("assets")
+                        else analyzeInternal(raw, a, fullFormats = selection.has("selector") && job.optString("platform") != "YouTube")).getJSONArray("assets")
                     val asset = (0 until fresh.length()).map { fresh.getJSONObject(it) }.firstOrNull { it.getString("id") == job.getString("assetId") }
                         ?: throw IOException("Selected asset is no longer available")
                     val formats = asset.getJSONArray("formats")
@@ -810,7 +1052,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                     selected = selection
                     previousAsset.put("resolvedInfo", asset.optString("resolvedInfo"))
                     if (selected.has("directUrl") || selected.has("directSources")) {
-                        try { downloadSources(selected, workDir, a, onProgress) }
+                        try { downloadSources(selected, workDir, a, settings, onProgress) }
                         catch (expired: Expired) { if (!selected.has("selector")) throw expired else null }
                     } else null
                 }
@@ -891,7 +1133,10 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
 
     private fun execute(req: YoutubeDLRequest, a: Active, id: String, url: String, useCookies: Boolean = true,
         timeoutMs: Long = 0, callback: ((Float, Long, String) -> Unit)? = null): com.yausername.youtubedl_android.YoutubeDLResponse {
-        a.processId = id
+        val calledAt = SystemClock.elapsedRealtime()
+        val spare = warm.take()
+        val processId = spare?.token ?: id
+        a.processId = processId
         var cookie: File? = null
         val done = AtomicBoolean(false)
         val timedOut = AtomicBoolean(false)
@@ -900,7 +1145,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         val watcher = Thread {
             while (!done.get()) {
                 if (timeoutMs > 0 && SystemClock.elapsedRealtime() - startedAt >= timeoutMs) timedOut.set(true)
-                if (a.canceled.get() || timedOut.get()) destroy(id)
+                if (a.canceled.get() || timedOut.get()) a.processId?.let(::destroy)
                 try { Thread.sleep(100) } catch (_: InterruptedException) { break }
             }
         }.apply { isDaemon = true; start() }
@@ -910,12 +1155,23 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             cookie?.let { req.addOption("--cookies", it.absolutePath) }
             // A unique argv token lets cancellation identify our Python process in /proc.
             req.addOption("--progress-template", "postprocess:FETCHY_PROCESS:$id")
-            val response = YoutubeDL.execute(req, id, callback != null) { p, eta, line ->
-                // With redirected stderr the wrapper can throw an empty message.
-                // Keep only the last error for classification/expiry retry; never log raw extractor output.
-                if (line.startsWith("ERROR:")) lastError.set(line.take(4096))
-                if (a.canceled.get()) destroy(id) else callback?.invoke(p, eta, line)
+            val response = spare?.let { ready ->
+                warm.run(ready, req.buildCommand(), callback?.let { report -> { line: String ->
+                    if (line.startsWith("ERROR:")) lastError.set(line.take(4096))
+                    if (a.canceled.get()) destroy(processId) else report(-1f, -1L, line)
+                } })
+            } ?: run {
+                checkCanceled(a)
+                if (timedOut.get()) throw IOException("Media analysis timed out")
+                a.processId = id
+                YoutubeDL.execute(req, id, callback != null) { p, eta, line ->
+                    // With redirected stderr the wrapper can throw an empty message.
+                    // Keep only the last error for classification/expiry retry; never log raw extractor output.
+                    if (line.startsWith("ERROR:")) lastError.set(line.take(4096))
+                    if (a.canceled.get()) destroy(id) else callback?.invoke(p, eta, line)
+                }
             }
+            Log.i("FetchyEngine", "finished warm=${spare != null} waitedMs=${startedAt - calledAt} elapsedMs=${SystemClock.elapsedRealtime() - startedAt} bytes=${response.out.length}")
             checkCanceled(a)
             if (timedOut.get()) throw IOException("Media analysis timed out")
             return response
@@ -923,14 +1179,14 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             if (timedOut.get() && !a.canceled.get()) throw IOException("Media analysis timed out")
             if (e.message.isNullOrBlank() && lastError.get().isNotEmpty()) throw IOException(lastError.get())
             throw e
-        } finally { done.set(true); watcher.interrupt(); a.processId = null; cookie?.delete() }
+        } finally { done.set(true); watcher.interrupt(); a.processId = null; cookie?.delete(); spare?.process?.destroy(); warm.prepare() }
     }
 
     fun reserve(id: String) { check(active.putIfAbsent(id, Active()) == null) { "Job is already reserved" } }
     fun discardReservation(id: String) { active[id]?.takeIf { !it.started.get() }?.let { active.remove(id, it) } }
 
     fun cancel(id: String) {
-        active[id]?.let { it.canceled.set(true); it.connection?.disconnect(); it.nativeProcess?.destroy(); it.processId?.let(::destroy) }
+        active[id]?.let { it.canceled.set(true); it.connection?.disconnect(); it.ranges.forEach(HttpURLConnection::disconnect); it.nativeProcess?.destroy(); it.processId?.let(::destroy) }
     }
 
     private fun destroy(id: String) {
@@ -952,16 +1208,16 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         YoutubeDL.destroyProcessById(id)
     }
 
-    private fun downloadSources(selection: JSONObject, dir: File, a: Active, progress: (String, Int, Long, Long) -> Unit): File {
-        val sources = selection.optJSONArray("directSources") ?: return direct(selection, dir, a, progress)
+    private fun downloadSources(selection: JSONObject, dir: File, a: Active, settings: JSONObject, progress: (String, Int, Long, Long) -> Unit): File {
+        val sources = selection.optJSONArray("directSources") ?: return if (selection.has("rangeSize")) ranged(listOf(selection to dir), a, progress).single() else direct(selection, dir, a, progress)
         require(sources.length() == 2 && selection.optBoolean("needsMerge") && selection.getString("kind") == "video") { "Invalid selected stream pair" }
         require(sources.getJSONObject(0).getString("kind") == "video" && sources.getJSONObject(1).getString("kind") == "audio") { "Invalid selected stream types" }
         val rows = (0 until sources.length()).map { sources.getJSONObject(it) }
         val total = if (rows.all { it.optLong("sizeBytes") > 0 }) rows.sumOf { it.getLong("sizeBytes") } else -1L
         var downloaded = 0L
-        val files = rows.mapIndexed { index, source ->
-            val folder = File(dir, "streams/$index").apply { check(isDirectory || mkdirs()) }
-            direct(source, folder, a) { _, _, bytes, _ ->
+        val folders = rows.indices.map { File(dir, "streams/$it").apply { check(isDirectory || mkdirs()) } }
+        val files = if (rows.all { it.has("rangeSize") }) ranged(rows.zip(folders), a, progress) else rows.mapIndexed { index, source ->
+            direct(source, folders[index], a) { _, _, bytes, _ ->
                 val sum = downloaded + bytes
                 progress("running", if (total > 0) (sum * 100 / total).toInt().coerceIn(0, 99) else -1, sum, total)
             }.also { downloaded += it.length() }
@@ -970,16 +1226,107 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         initialize()
         val ext = selection.getString("ext")
         require(ext in setOf("mp4", "mkv", "webm")) { "Invalid selected merge container" }
-        val output = File(dir, "media.$ext")
-        progress("merging", 98, downloaded, downloaded)
-        if (native("libffmpeg.so", listOf("-v", "error", "-nostdin", "-y", "-i", files[0].absolutePath,
-                "-i", files[1].absolutePath, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", output.absolutePath), a, 3600000).first != 0)
-            throw IOException("Selected media stream merge failed")
+        val bytes = files.sumOf { it.length() }
+        progress("merging", 98, bytes, bytes)
+        // Merge straight into the container to be saved; finish() would otherwise rewrite the whole file again.
+        val wanted = settings.optString("videoFormat", "mp4").takeIf { it in setOf("mp4", "mkv", "webm") }
+        val output = listOfNotNull(wanted, ext).distinct().map { File(dir, "media.$it") }.firstOrNull { target ->
+            native("libffmpeg.so", listOf("-v", "error", "-nostdin", "-y", "-i", files[0].absolutePath,
+                "-i", files[1].absolutePath, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", target.absolutePath), a, 3600000).first == 0
+        } ?: throw IOException("Selected media stream merge failed")
         Log.i("FetchyDownload", "resolved_http_streams_merged")
         return output
     }
 
     private class Expired : IOException("Media link expired")
+
+    private fun stopRanges(pool: java.util.concurrent.ExecutorService, a: Active) {
+        pool.shutdownNow(); a.ranges.forEach { it.disconnect() }
+        // Runs after cancellation too, when this thread may already be interrupted.
+        val interrupted = Thread.interrupted()
+        try { pool.awaitTermination(5, TimeUnit.SECONDS) } finally { if (interrupted) Thread.currentThread().interrupt() }
+    }
+
+    /** Downloads files of known size as parallel ranges. Finished ranges survive a pause or restart. */
+    private fun ranged(rows: List<Pair<JSONObject, File>>, a: Active, progress: (String, Int, Long, Long) -> Unit): List<File> {
+        class Part(val file: Int, val index: Int, val start: Long, val end: Long)
+        class Target(val source: JSONObject, val output: File) {
+            val partial = File(output.path + ".part"); val meta = File(output.path + ".ranges.json")
+            val url: String = source.getString("directUrl"); val size = source.getLong("rangeSize")
+            val finished: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+            fun save() = synchronized(this) { meta.writeText(JSONObject().put("url", url).put("size", size).put("done", JSONArray(finished.toList())).toString()) }
+        }
+        val targets = rows.map { (source, dir) ->
+            val ext = source.optString("sourceExt", source.getString("ext")); require(ext in MEDIA_EXTENSIONS) { "Unsupported direct media extension" }
+            Target(source, File(dir, "media.$ext"))
+        }
+        val parts = targets.flatMapIndexed { file, target ->
+            if (target.output.isFile && target.output.length() == target.size && !target.meta.exists()) return@flatMapIndexed emptyList<Part>()
+            checkedUrl(target.url)
+            val old = runCatching { JSONObject(target.meta.readText()) }.getOrNull()
+            if (old != null && old.optString("url") == target.url && old.optLong("size") == target.size && target.partial.length() == target.size)
+                old.getJSONArray("done").let { done -> for (i in 0 until done.length()) target.finished.add(done.getInt(i)) }
+            else java.io.RandomAccessFile(target.partial, "rw").use { it.setLength(0); it.setLength(target.size) }
+            target.save()
+            (0L until target.size step RANGE_BYTES).mapIndexed { index, start -> Part(file, index, start, minOf(start + RANGE_BYTES, target.size) - 1) }
+        }
+        val total = targets.sumOf { it.size }
+        val waiting = parts.filter { it.index !in targets[it.file].finished }
+        val bytes = AtomicLong(total - waiting.sumOf { it.end - it.start + 1 })
+        fun fetch(part: Part) {
+            val target = targets[part.file]
+            var got = 0L
+            for (attempt in 0..2) {
+                checkCanceled(a)
+                var complete = false
+                var conn: HttpURLConnection? = null
+                try {
+                    val from = part.start + got
+                    conn = connect(target.url, JSONObject((target.source.optJSONObject("headers") ?: JSONObject()).toString()).put("Range", "bytes=$from-${part.end}"), a)
+                    a.ranges.add(conn)
+                    // Any other answer means this link no longer serves the file we measured: ask for a new one.
+                    if (conn.responseCode != 206 || conn.getHeaderField("Content-Range") != "bytes $from-${part.end}/${target.size}") throw Expired()
+                    conn.inputStream.use { input -> java.io.RandomAccessFile(target.partial, "rw").use { out ->
+                        out.seek(from)
+                        val buffer = ByteArray(65536)
+                        while (true) {
+                            checkCanceled(a); val n = input.read(buffer); if (n < 0) break
+                            if (part.start + got + n > part.end + 1) throw IOException("Invalid partial response")
+                            out.write(buffer, 0, n); got += n
+                            val sum = bytes.addAndGet(n.toLong())
+                            synchronized(targets) { progress("running", (sum * 100 / total).toInt().coerceIn(0, 99), sum, total) }
+                        }
+                    } }
+                    if (got != part.end - part.start + 1) throw IOException("Incomplete media response; partial file retained")
+                    target.finished.add(part.index); target.save()
+                    complete = true
+                    return
+                } catch (e: Expired) { throw e }
+                catch (e: IOException) { checkCanceled(a); if (attempt == 2) throw e }
+                finally { conn?.let { a.ranges.remove(it); if (!complete) it.disconnect() } } // A finished one is reused.
+            }
+        }
+        val pool = Executors.newFixedThreadPool(RANGE_CONNECTIONS)
+        try {
+            val results = waiting.map { part -> pool.submit { fetch(part) } }
+            for (result in results) try { result.get() }
+                catch (e: java.util.concurrent.ExecutionException) { throw e.cause as? Exception ?: e }
+        } catch (e: Expired) {
+            // A preallocated file looks complete to yt-dlp's --continue, so it must not outlive its link.
+            stopRanges(pool, a); targets.forEach { it.partial.delete(); it.meta.delete() }
+            throw e
+        } finally { stopRanges(pool, a) }
+        checkCanceled(a)
+        return targets.map { target ->
+            if (target.meta.exists()) {
+                verify(target.partial.inputStream().use { it.readBytesLimited() }, "", target.source.optString("inputKind", target.source.getString("kind")))
+                if (!target.partial.renameTo(target.output)) throw IOException("Cannot finalize media file")
+                target.meta.delete()
+            }
+            target.output
+        }.also { progress("saving", 99, total, total) }
+    }
+
     private fun direct(s: JSONObject, dir: File, a: Active, progress: (String, Int, Long, Long) -> Unit): File {
         val ext = s.optString("sourceExt", s.getString("ext")); require(ext in MEDIA_EXTENSIONS) { "Unsupported direct media extension" }
         val partial = File(dir, "media.$ext.part")
@@ -1108,13 +1455,11 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             "video" -> moving && !still && (!selection.optBoolean("needsMerge") || hasAudio)
             else -> false
         }) { "Completed media does not contain the selected streams" }
-        // Same whole-file packet integrity check used by Morit, plus a short decode.
-        val integrity = listOf("-v", "error", "-nostdin", "-xerror", "-i", file.absolutePath,
-            "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-f", "null", "-")
+        // Same whole-file packet integrity check used by Morit, plus a short decode, reading the file once.
+        val streamsOnly = listOf("-map", "0:v:0?", "-map", "0:a:0?")
+        val integrity = listOf("-v", "error", "-nostdin", "-xerror", "-i", file.absolutePath) +
+            streamsOnly + listOf("-c", "copy", "-f", "null", "-") + listOf("-t", "3") + streamsOnly + listOf("-f", "null", "-")
         if (native("libffmpeg.so", integrity, a, 120000).first != 0) throw IOException("Media integrity validation failed")
-        val decode = listOf("-v", "error", "-nostdin", "-xerror", "-i", file.absolutePath,
-            "-t", "3", "-map", "0:v:0?", "-map", "0:a:0?", "-f", "null", "-")
-        if (native("libffmpeg.so", decode, a, 120000).first != 0) throw IOException("Media decode validation failed")
         checkCanceled(a)
         progress("saving", 99, file.length(), file.length())
         return file
@@ -1145,7 +1490,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 val code = try { process.exitValue() } catch (_: IllegalThreadStateException) { null }
                 if (code != null) { reader.join(2000); return code to synchronized(output) { output.toString("UTF-8") } }
                 if (android.os.SystemClock.elapsedRealtime() - start > timeoutMs) throw IOException("Media processing timed out")
-                Thread.sleep(100)
+                Thread.sleep(15)
             }
         } finally { process.destroy(); a.nativeProcess = null; reader.join(1000) }
     }
@@ -1158,7 +1503,9 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             require(!key.contains('\r') && !key.contains('\n') && !value.contains('\r') && !value.contains('\n')) { "Invalid media headers" }
             if (key.lowercase() !in setOf("host", "content-length", "connection")) headers[key] = value
         }
-        for (hop in 0..5) {
+        var retried = false
+        var hop = 0
+        while (hop <= 5) {
             checkCanceled(a)
             val conn = uri.toURL().openConnection() as HttpURLConnection
             conn.instanceFollowRedirects = false; conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
@@ -1174,8 +1521,16 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 }
                 if (originalInstagram(raw) != null && originalInstagram(next.toString()) == null) throw IOException("Instagram redirect is not an original image")
                 uri = next
-            } catch (e: Exception) { conn.disconnect(); throw e }
+            } catch (e: Exception) {
+                conn.disconnect()
+                // Phones often lose the first attempt while switching networks or between IPv6 and IPv4.
+                if (retried || (e !is java.net.ConnectException && e !is java.net.NoRouteToHostException)) throw e
+                retried = true
+                checkCanceled(a); Thread.sleep(300)
+                continue
+            }
             conn.disconnect()
+            hop++
         }
         throw IOException("Too many media redirects")
     }
@@ -1185,12 +1540,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         require(uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrEmpty() && uri.rawUserInfo == null) { "Only HTTP(S) URLs without credentials are supported" }
         require(uri.port in listOf(-1, 80, 443)) { "Unsupported URL port" }
         val addresses = InetAddress.getAllByName(uri.host)
-        require(addresses.isNotEmpty() && addresses.none { ip ->
-            val b = ip.address
-            ip.isAnyLocalAddress || ip.isLoopbackAddress || ip.isLinkLocalAddress || ip.isSiteLocalAddress || ip.isMulticastAddress ||
-                (b.size == 4 && ((b[0].toInt() and 255) == 0 || (b[0].toInt() and 255) >= 224 || ((b[0].toInt() and 255) == 100 && (b[1].toInt() and 255) in 64..127))) ||
-                (b.size == 16 && (b[0].toInt() and 254) == 252)
-        }) { "Local and private network URLs are not supported" }
+        require(addresses.isNotEmpty() && addresses.none(::isLocalAddress)) { "Local and private network URLs are not supported" }
         return uri
     }
 
@@ -1204,7 +1554,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
     private fun originalInstagram(raw: String): String? = runCatching {
         val u = URI(raw); val q = query(u)
         require(u.scheme == "https" && u.rawUserInfo == null && u.port in listOf(-1, 443) &&
-            u.host.matches(Regex("instagram\\.[a-z0-9-]+\\.fna\\.fbcdn\\.net")) && extension(u.path) in setOf("jpg", "jpeg", "png", "webp"))
+            u.host.matches(Regex("instagram\\.[a-z0-9-]+\\.fna\\.fbcdn\\.net|scontent(?:-[a-z0-9-]+)?\\.cdninstagram\\.com")) && extension(u.path) in setOf("jpg", "jpeg", "png", "webp"))
         require(listOf("oh", "oe", "ig_cache_key").all { !q[it].isNullOrEmpty() })
         q["stp"]?.takeIf { it.isNotEmpty() }?.let {
             require(it.matches(Regex("dst-(?:jpg|webp)(?:_[a-z0-9.]+)*")) && !Regex("(?:^|_)(?:c\\d|[sp]\\d+x\\d+)").containsMatchIn(it))
@@ -1249,7 +1599,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
     }
     internal fun checkCanceled(a: Active) { if (a.canceled.get() || Thread.currentThread().isInterrupted) throw DownloadFailure(FailureKind.CANCELED) }
     private fun safeError(e: Exception, a: Active?): IOException = DownloadFailure(
-        if (a?.canceled?.get() == true || e is YoutubeDL.CanceledException || e is InterruptedException) FailureKind.CANCELED else FailureKind.from(e))
+        if (a?.canceled?.get() == true || e is YoutubeDL.CanceledException || e is InterruptedException) FailureKind.CANCELED else FailureKind.from(e), e)
     private fun publicHeaders(input: JSONObject?): JSONObject {
         val output = JSONObject()
         input?.keys()?.forEach { key ->
@@ -1266,6 +1616,14 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
     companion object {
         private val INIT_LOCK = Any()
         private val INFO_LOCK = Any()
-
+        // First checks measured about 20 seconds on a real phone; 30 left no room for a slow start or connection.
+        private const val ANALYSIS_LIMIT_MS = 90000L
+        /** How long an Instagram video waits for its better formats before the embedded one is shown. */
+        private const val INSTAGRAM_WAIT_MS = 2500L
+        private const val X_HEAD_START_MS = 800L
+        private const val X_PREFERRED_MS = 1800L
+        private const val X_LOOKUP_LIMIT_MS = 6000L
+        private const val RANGE_BYTES = 4194304L
+        private const val RANGE_CONNECTIONS = 4
     }
 }

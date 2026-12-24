@@ -68,6 +68,9 @@ class InstagramStoryIE(BaseInstagramStoryIE, plugin_name='fetchy-story-images'):
             self.raise_login_required('You need to log in to access this story')
         user = traverse_obj(reel, ('user', {dict})) or {}
         items = traverse_obj(reel, ('items', ..., {dict}))
+        if wanted := parse_qs(urlsplit(url).query).get('story_media_id', [''])[0].split('_')[0]:
+            # A shared highlight link names the one item that was on screen.
+            items = [item for item in items if str(item.get('pk', '')).split('_')[0] == wanted] or items
         if single:
             items = [item for item in items if str(item.get('pk', '')).split('_')[0] == story_id]
         if not items:

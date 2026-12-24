@@ -30,7 +30,12 @@ internal fun canonicalMediaUrl(raw: String): String {
     }
     if (host == "instagram.com" || host.endsWith(".instagram.com")) {
         if (isInstagramStory(u)) return "https://www.instagram.com${u.path.trimEnd('/')}/${u.rawQuery?.let { "?$it" }.orEmpty()}"
-        Regex("^/(?:[^/]+/)?(?:p|reels?|tv)/([A-Za-z0-9_-]+)/?$").find(u.path)?.let {
+        sharedHighlight(u.path.orEmpty())?.let { highlight ->
+            val item = query["story_media_id"].orEmpty().substringBefore('_').takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+            return "https://www.instagram.com/stories/highlights/$highlight/${item?.let { "?story_media_id=$it" }.orEmpty()}"
+        }
+        // /share/reel/… carries a share token, not a post ID; it must be resolved through its redirect.
+        Regex("^/(?:(?!share/)[^/]+/)?(?:p|reels?|tv)/([A-Za-z0-9_-]+)/?$").find(u.path)?.let {
             return "https://www.instagram.com/p/${it.groupValues[1]}/"
         }
     }
@@ -55,7 +60,8 @@ internal fun originalPhotoUrl(platform: String, raw: String): String {
     val u = URI(raw)
     require(u.scheme == "https" && !u.host.isNullOrBlank() && u.rawUserInfo == null && u.port in listOf(-1, 443)) { "Invalid original image URL" }
     val domains = when (platform) {
-        "Instagram" -> listOf("cdninstagram.com", "fbcdn.net")
+        "X (Twitter)" -> listOf("pbs.twimg.com")
+        "Instagram", "Threads" -> listOf("cdninstagram.com", "fbcdn.net")
         "TikTok" -> listOf("tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "ibytedtos.com", "byteoversea.com", "muscdn.com", "tiktok.com")
         "Pinterest" -> listOf("pinimg.com")
         "Reddit" -> listOf("i.redd.it", "preview.redd.it")
@@ -63,6 +69,12 @@ internal fun originalPhotoUrl(platform: String, raw: String): String {
             require(u.path == "/xrpc/com.atproto.sync.getBlob" && !u.rawQuery.isNullOrBlank()) { "Bluesky image is not an original blob" }
             emptyList()
         }
+        // Short links such as naver.me are only recognised once they are followed.
+        "Naver Blog", "Naver Cafe", "Web page" -> listOf("pstatic.net")
+        "Telegram" -> listOf("telesco.pe", "telegram-cdn.org", "cdn-telegram.org")
+        "Imgur" -> listOf("imgur.com")
+        "Flickr" -> listOf("staticflickr.com")
+        "WordPress" -> listOf("wordpress.com", "wp.com")
         else -> error("Unsupported original image platform")
     }
     require(domains.isEmpty() || domains.any { u.host == it || u.host.endsWith(".$it") }) { "Invalid original image host" }

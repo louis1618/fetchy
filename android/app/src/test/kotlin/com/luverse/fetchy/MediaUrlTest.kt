@@ -27,6 +27,13 @@ class MediaUrlTest {
             "Facebook" to "https://www.facebook.com/video.php?v=123",
             "TikTok" to "https://www.tiktok.com/@user/photo/7508442021644782866",
             "X (Twitter)" to "https://x.com/i/spaces/1RDxlLnkPlVJL",
+            "Threads" to "https://www.threads.com/@zuck/post/DhD-7YKEjlC",
+            "Naver Blog" to "https://m.blog.naver.com/naverofficial/224526408586",
+            "Naver Cafe" to "https://cafe.naver.com/joonggonara/1140019999",
+            "Telegram" to "https://t.me/telegram/458",
+            "Imgur" to "https://imgur.com/gallery/handsome-baby-boy-eVlpRze",
+            "Flickr" to "https://www.flickr.com/photos/200561704@N05/55724794612/",
+            "WordPress" to "https://en.blog.wordpress.com/2026/12/24/awesome-site-day-website-examples/",
             "Reddit" to "https://www.reddit.com/gallery/abc123",
             "Twitch" to "https://clips.twitch.tv/IncredulousDeliciousSlothSquadGoals",
             "Vimeo" to "https://vimeo.com/123456789/abcdef1234",
@@ -52,6 +59,8 @@ class MediaUrlTest {
         assertEquals("Twitch", mediaPlatform(URI("https://player.twitch.tv/?video=123&parent=example.org")))
         assertEquals("KakaoTV", mediaPlatform(URI("https://play-tv.kakao.com/embed/player/cliplink/123@my")))
         assertEquals("Web page", mediaPlatform(URI("https://example.com/post/123")))
+        for (url in listOf("https://clip.naver.com/contents?serviceType=CLIP&seedMediaId=BB4464D802711CCCC512ED51FD7A4A9AC4E9",
+            "https://m.naver.com/shorts/?seedMediaId=D061B557B30FF5EB072BB21FA7062EFA1C02&serviceType=NTV")) assertEquals(url, "Naver TV", mediaPlatform(URI(url)))
         for (url in listOf("https://youtube.com/playlist?list=PLexample", "https://instagram.com/user/", "https://tiktok.com/@user", "https://x.com/user", "https://reddit.com/r/test/", "https://pinterest.com/user/board/", "https://soundcloud.com/user/sets", "https://mixcloud.com/user/uploads/", "https://bandcamp.com/album/example", "https://rumble.com/videos")) {
             try { mediaPlatform(URI(url)); fail("Collection route must not be added: $url") }
             catch (_: IllegalArgumentException) { }
@@ -61,6 +70,9 @@ class MediaUrlTest {
     @Test fun originalPhotoMarkersDoNotAllowOtherPlatformsOrUnsafeHosts() {
         assertEquals("https://i.pinimg.com/originals/a.jpg", originalPhotoUrl("Pinterest", "https://i.pinimg.com/originals/a.jpg"))
         assertEquals("https://i.redd.it/a.png", originalPhotoUrl("Reddit", "https://i.redd.it/a.png"))
+        for ((platform, url) in listOf("Threads" to "https://scontent-iad3-1.cdninstagram.com/v/a.jpg", "Naver Blog" to "https://blogfiles.pstatic.net/a.png",
+            "Naver Cafe" to "https://cafeptthumb-phinf.pstatic.net/a.jpg", "Telegram" to "https://cdn1.telesco.pe/file/a.jpg", "Imgur" to "https://i.imgur.com/a.png",
+            "Flickr" to "https://live.staticflickr.com/1/a_b.jpg", "WordPress" to "https://en-blog.files.wordpress.com/a.png")) assertEquals(url, originalPhotoUrl(platform, url))
         for ((platform, url) in listOf("Pinterest" to "https://pinimg.com.evil.example/a.jpg", "YouTube" to "https://i.pinimg.com/a.jpg", "Reddit" to "http://i.redd.it/a.jpg", "Bluesky" to "https://cdn.bsky.app/thumbnail.jpg")) {
             try { originalPhotoUrl(platform, url); fail("Reject untrusted original: $url") }
             catch (_: IllegalArgumentException) { }

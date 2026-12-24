@@ -6,7 +6,7 @@
 
 | 입력 | 버전 | SHA-256 |
 | --- | --- | --- |
-| yt-dlp 릴리스의 `yt-dlp` 파일 | 2026.11.23 | `e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256` |
+| yt-dlp 릴리스의 `yt-dlp` 파일 | 2026.12.12 | `64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf` |
 | QuickJS-NG 태그 소스 tarball | 0.17.0 | `559bc4c420475e55c7ab4510adbc562f55d7524d75e8e89d79ce4bb02f5687d9` |
 
 입력 URL은 스크립트에 있습니다. yt-dlp는 `android/app/src/main/assets/yt-dlp`에 저장합니다. QuickJS는 `.cache/engine`에서 NDK·CMake로 API 24용 ARM64/x86_64 실행 파일을 빌드하고 `android/app/src/main/jniLibs/<ABI>/libfetchyqjs.so`에 배치합니다. 링커는 16 KiB 최대 페이지 크기를 지정합니다. 확장자가 `.so`인 QuickJS 파일은 실행 파일입니다.
@@ -28,3 +28,5 @@ APK의 yt-dlp asset은 위 SHA의 원본 zipapp을 유지합니다. 1.0.4의 [Bu
 ARM64/x86_64에서 5개 WebP 라이브러리를 16KB 정렬·원래의 버전 없는 SONAME으로 빌드하고 FFmpeg zip의 해당 파일만 교체합니다. 프로젝트의 libffmpeg.zip.so가 Maven 원본보다 우선하도록 Gradle pickFirsts를 설정합니다. [check_native_alignment.py](../scripts/check_native_alignment.py)는 완성 APK와 내부 Python/FFmpeg zip의 모든 ELF를 검사하며, 실제 APK의 zip 해시가 프로젝트의 교체 zip과 같은지도 검증해야 합니다. build_engine.py가 이 단계를 함께 실행합니다.
 
 1.0.6은 [개별 게시물 사진 확장](../android/app/src/main/assets/fetchy_photos.py)과 [원본 응답 검사](../scripts/check_post_photos.py)를 추가합니다. Instagram 확장도 게시물 사진 처리까지 포함합니다. 두 소스 asset은 Engine이 전용 확장 디렉터리에 원자적으로 설치하며 원본 yt-dlp zipapp과 엔진 버전은 바꾸지 않습니다. 대응 소스 묶음에 두 확장과 두 검사 스크립트를 모두 포함하세요.
+
+2.0.0은 번들 yt-dlp를 `2026.12.12`로 바꾸고 [공개 글 확장](../android/app/src/main/assets/fetchy_posts.py)을 추가합니다. `scripts/check_post_photos.py`가 이 확장의 등록과 앞선 사진 확장을 함께 검사합니다. 버전 태그를 올리면 [release 작업](../.github/workflows/release.yml)이 두 APK를 빌드하고 서명을 확인한 뒤 초안으로만 올립니다.

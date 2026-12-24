@@ -1,7 +1,7 @@
 part of '../main.dart';
 
 const _qualityOptions = {
-  0: '최고 품질',
+  0: '가장 선명하게',
   2160: '2160p',
   1440: '1440p',
   1080: '1080p',
@@ -11,141 +11,188 @@ const _qualityOptions = {
 };
 const _audioOptions = {'m4a': 'M4A', 'mp3': 'MP3', 'opus': 'Opus'};
 const _videoOptions = {'mp4': 'MP4', 'webm': 'WebM', 'mkv': 'MKV'};
-const _networkOptions = {
-  'wifi': 'Wi-Fi만',
-  'noCellular': '모바일 데이터 제외',
-  'all': '모든 연결',
-};
-const _settingsLabels = {
-  'download': '다운로드 기본값',
-  'storage': '저장 및 정리',
-  'network': '다운로드 연결',
-  'accounts': '플랫폼 로그인',
-  'app': '앱 및 지원',
-};
 
-extension _FetchySettings on _FetchyAppState {
-  Color get settingsMuted => Theme.of(pageContext).colorScheme.onSurfaceVariant;
+extension _Settings on _FetchyAppState {
+  void openSettings() => openPage<void>(settingsPage);
 
-  String get networkMode => settings['wifiOnly'] == true
-      ? 'wifi'
-      : settings['mobileData'] == false
-      ? 'noCellular'
-      : 'all';
-
-  Widget settingsRow(
-    String title, {
-    IconData? icon,
-    String? value,
-    required VoidCallback onTap,
-  }) => Semantics(
-    button: true,
-    child: InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 13),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 36),
-          child: Row(
+  Widget settingsPage(BuildContext context) {
+    final tone = Tone.of(context);
+    final signedIn = asMaps(snapshot['loginStates'])
+        .where((s) => s['state'] != 'none')
+        .length;
+    final alerts = loginAlerts;
+    Widget group(String? title, List<Widget> rows) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (title != null) Head(title),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Rows(rows),
+        ),
+      ],
+    );
+    final engine = asMap(snapshot['engine']);
+    final version = engine['ytDlp']?.toString();
+    return Scaffold(
+      appBar: pageBar(context, '설정'),
+      body: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 6, bottom: 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (icon != null) ...[
-                Icon(icon, size: 22),
-                const SizedBox(width: 16),
-              ],
-              Expanded(
-                child: Text(
-                  title,
-                  style: Theme.of(pageContext).textTheme.titleSmall,
-                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: migrationCard(context),
               ),
-              if (value != null) ...[
-                const SizedBox(width: 10),
-                Flexible(
-                  child: Text(
-                    value,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.end,
-                    style: TextStyle(color: settingsMuted, fontSize: 13),
-                  ),
+              group(null, [
+                RowTile(
+                  '로그인한 서비스',
+                  icon: Icons.person_outline_rounded,
+                  sub: alerts > 0 ? null : '비공개 글을 받을 때 필요해요',
+                  subWidget: alerts > 0
+                      ? Text(
+                          '$alerts곳은 다시 로그인해야 해요',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: tone.bad,
+                          ),
+                        )
+                      : null,
+                  value: '$signedIn곳',
+                  onTap: () {
+                    showLibrary();
+                    redraw(() => tab = 1);
+                  },
                 ),
-              ],
-              const SizedBox(width: 6),
-              Icon(Icons.chevron_right_rounded, color: settingsMuted, size: 18),
+              ]),
+              group('받을 때', [
+                option('quality', '기본 화질', _qualityOptions),
+                option('videoFormat', '영상 파일 형식', _videoOptions),
+                option('audioFormat', '소리 파일 형식', _audioOptions),
+                RowTile(
+                  '받을 수 있는 연결',
+                  value: _connections[anyNetwork],
+                  onTap: () async {
+                    final value = await optionSheet(
+                      '받을 수 있는 연결',
+                      _connections,
+                      anyNetwork,
+                    );
+                    if (value != null) {
+                      await mutate('networkModeSet', {
+                        'mode': value ? 'all' : 'wifi',
+                      });
+                    }
+                  },
+                ),
+                option('concurrency', '한 번에 받는 개수', {
+                  for (var n = 1; n <= 4; n++) n: '$n개',
+                }),
+                option('retries', '실패하면 다시 시도', {
+                  0: '안 함',
+                  for (var n = 1; n <= 5; n++) n: '$n번까지',
+                }),
+                toggleRow('resume', '끊긴 곳부터 이어받기'),
+              ]),
+              group('저장할 때', [
+                RowTile(
+                  '저장할 곳',
+                  sub: ownFolder ? '앱을 지우면 파일도 함께 지워져요' : null,
+                  value: rootName,
+                  onTap: changeStorageLocation,
+                ),
+                toggleRow('platformFolders', '서비스별 폴더에 나눠 담기'),
+                option('nameRule', '파일 이름', const {
+                  'title_id': '제목 + ID',
+                  'title': '제목',
+                  'date_title': '날짜 + 제목',
+                }),
+                option('duplicates', '같은 파일이 있을 때', const {
+                  'rename': '새 이름으로 저장',
+                  'skip': '건너뛰기',
+                  'replace': '덮어쓰기',
+                }),
+                option('fileDate', '파일 날짜', const {
+                  'download': '저장한 시각',
+                  'source': '글이 올라온 시각',
+                }, note: '올라온 시각을 모르면 저장한 시각을 써요.'),
+                toggleRow('audioMetadata', '소리 파일에 제목·가수·앨범 넣기'),
+                toggleRow('audioCover', '소리 파일에 커버 넣기'),
+              ]),
+              group('앱', [
+                option('theme', '화면 밝기', const {
+                  'system': '시스템 설정 따라가기',
+                  'light': '밝게',
+                  'dark': '어둡게',
+                }),
+                toggleRow('notifications', '받기 알림', sub: '진행 상황과 끝난 것을 알려 줘요'),
+              ]),
+              group('문제가 있을 때', [
+                RowTile(
+                  '진단 파일 보내기',
+                  sub: '계정, 링크, 제목은 빠져요',
+                  onTap: shareReport,
+                ),
+                RowTile('임시 파일 비우기', onTap: clearTemporary),
+                RowTile('앱 안 브라우저 초기화', onTap: resetBrowser),
+                RowTile(
+                  '받기 엔진',
+                  sub: version == null ? '기기 안에서 실행돼요' : 'yt-dlp $version',
+                  value: engine['status'] == 'unavailable'
+                      ? '문제가 있어요'
+                      : version == null
+                      ? '준비하는 중'
+                      : '준비됨',
+                ),
+                RowTile('오픈소스 라이선스', onTap: showLicenses),
+              ]),
             ],
           ),
         ),
       ),
-    ),
+    );
+  }
+
+  static const _connections = {true: 'Wi-Fi와 모바일 데이터', false: 'Wi-Fi에서만'};
+  bool get anyNetwork =>
+      settings['wifiOnly'] != true && settings['mobileData'] != false;
+
+  bool get ownFolder =>
+      RegExp(r'^content://com\.luverse\.fetchy(\.trial)?\.documents/')
+          .hasMatch('${settings['rootUri']}');
+
+  Widget toggleRow(String key, String title, {String? sub}) => SwitchRow(
+    title,
+    settings[key] == true,
+    (value) => mutate('settingsSet', {'key': key, 'value': value}),
+    sub: sub,
   );
 
-  Widget toggle(String key, String title) => SwitchListTile(
-    contentPadding: EdgeInsets.zero,
-    title: Text(title),
-    value: settings[key] == true,
-    onChanged: (value) => mutate('settingsSet', {'key': key, 'value': value}),
-  );
-
-  Future<T?> optionSheet<T>(
-    String title,
-    Map<T, String> options,
-    dynamic selected, {
-    String? note,
-  }) => showModalBottomSheet<T>(
-    context: pageContext,
-    isScrollControlled: true,
-    builder: (context) => SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(22, 0, 22, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(title, style: Theme.of(context).textTheme.titleLarge),
-            if (note != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8, bottom: 6),
-                child: Text(note, style: Theme.of(context).textTheme.bodySmall),
-              ),
-            const SizedBox(height: 8),
-            for (final option in options.entries)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(option.value),
-                selected: option.key == selected,
-                trailing: option.key == selected
-                    ? const Icon(Icons.check_rounded)
-                    : null,
-                onTap: () => Navigator.pop(context, option.key),
-              ),
-          ],
-        ),
-      ),
-    ),
-  );
-
-  Widget choice(
+  Widget option(
     String key,
     String title,
     Map<dynamic, String> options, {
     String? note,
-  }) => settingsRow(
+  }) => RowTile(
     title,
-    value: options[settings[key]],
+    value: options[settings[key]] ?? options.values.first,
     onTap: () async {
       final value = await optionSheet(
         title,
         options,
-        settings[key],
+        settings[key] ?? options.keys.first,
         note: note,
       );
       if (value == null || !mounted) return;
       if (key == 'duplicates' &&
           value == 'replace' &&
           !await confirm(
-            '중복 파일 덮어쓰기',
-            '같은 이름의 기존 파일이 새 파일로 교체됩니다.',
-            action: '덮어쓰기',
+            '있던 파일을 덮어쓸까요?',
+            '이름이 같으면 예전 파일이 새 파일로 바뀌어요. 되돌릴 수 없어요.',
+            yes: '덮어쓰기',
           )) {
         return;
       }
@@ -153,274 +200,128 @@ extension _FetchySettings on _FetchyAppState {
     },
   );
 
-  List<Widget> settingsPage() {
-    final accounts = asMaps(snapshot['cookies']);
-    final saved = accounts.map((account) => '${account['platform']}').toSet();
-    final needsAttention = asMaps(snapshot['loginStates'])
-        .where((row) => row['state'] == 'expired' || row['state'] == 'invalid')
-        .length;
-    final theme = switch (settings['theme']) {
-      'light' => '라이트',
-      'dark' => '다크',
-      _ => '시스템',
-    };
-    List<Widget> rows = switch (settingsSection) {
-      'download' => [
-        choice('quality', '기본 영상 화질', _qualityOptions),
-        choice('videoFormat', '영상 형식', _videoOptions),
-        choice('audioFormat', '오디오 형식', _audioOptions),
-        toggle('resume', '이어받기'),
-        toggle('audioMetadata', '오디오 정보 저장'),
-        toggle('audioCover', '오디오 커버 저장'),
-      ],
-      'storage' => [
-        migrationCard(),
-        settingsRow('저장 위치', value: rootName, onTap: changeStorageLocation),
-        toggle('platformFolders', '플랫폼별 폴더'),
-        choice('nameRule', '파일 이름', {
-          'title_id': '제목 + ID',
-          'title': '제목',
-          'date_title': '날짜 + 제목',
-        }),
-        choice('duplicates', '중복 파일', {
-          'rename': '새 이름으로 저장',
-          'skip': '건너뛰기',
-          'replace': '덮어쓰기',
-        }),
-        choice('fileDate', '파일 날짜', {
-          'download': '저장 시각',
-          'source': '게시 시각',
-        }, note: '게시 시각이 없으면 저장 시각을 사용합니다. 갤러리 날짜는 촬영 정보에 따라 달라질 수 있어요.'),
-      ],
-      'network' => [
-        settingsRow(
-          '연결 방식',
-          value: _networkOptions[networkMode],
-          onTap: () async {
-            final value = await optionSheet(
-              '연결 방식',
-              _networkOptions,
-              networkMode,
-            );
-            if (value != null && mounted) {
-              await mutate('networkModeSet', {'mode': value});
-            }
-          },
-        ),
-        choice('concurrency', '동시 다운로드 수', {
-          1: '1개',
-          2: '2개',
-          3: '3개',
-          4: '4개',
-        }),
-        choice('retries', '재시도 횟수', {
-          0: '사용 안 함',
-          1: '1회',
-          2: '2회',
-          3: '3회',
-          4: '4회',
-          5: '5회',
-        }),
-      ],
-      'accounts' => [
-        if (addingLogin)
-          for (final platform in cookiePlatforms.where(
-            (p) => !saved.contains(p),
-          ))
-            cookieTile(platform, connected: false)
-        else ...[
-          for (final platform in saved) cookieTile(platform, connected: true),
-          if (cookiePlatforms.any((p) => !saved.contains(p)))
-            settingsRow(
-              '플랫폼 추가',
-              icon: Icons.add_rounded,
-              onTap: () => redraw(() => addingLogin = true),
-            ),
-        ],
-      ],
-      'app' => [
-        choice('theme', '화면 테마', {
-          'system': '시스템',
-          'light': '라이트',
-          'dark': '다크',
-        }),
-        toggle('notifications', '다운로드 알림'),
-        settingsRow(
-          '문제 진단 공유',
-          onTap: () async {
-            if (await confirm(
-              '문제 진단 공유',
-              '쿠키·계정·원본 링크·제목은 공유에서 제외됩니다.',
-              action: '공유',
-            )) {
-              await invoke('diagnosticsShare');
-            }
-          },
-        ),
-        settingsRow(
-          '임시 파일 정리',
-          onTap: () async {
-            if (await confirm('임시 파일 정리', '사용하지 않는 임시 파일을 삭제할까요?') &&
-                await mutate('cleanup')) {
-              redraw(() {
-                fileDetails.clear();
-                requestedDetails.clear();
-              });
-            }
-          },
-        ),
-        settingsRow(
-          '브라우저 세션 초기화',
-          onTap: () async {
-            if (await confirm(
-              '브라우저 세션 초기화',
-              '인앱 브라우저의 모든 사이트에서 로그아웃합니다.',
-              action: '초기화',
-            )) {
-              await mutate('browserCookiesClear');
-            }
-          },
-        ),
-        settingsRow('오픈소스 라이선스', onTap: showLicenses),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('다운로드 엔진'),
-          subtitle: Text(
-            asMap(snapshot['engine'])['ytDlp']?.toString() ?? '준비 중',
-          ),
-        ),
-      ],
-      _ => [
-        if (asMap(snapshot['storageMigration']).isNotEmpty) migrationCard(),
-        settingsRow(
-          _settingsLabels['download']!,
-          icon: Icons.download_outlined,
-          value:
-              '${_qualityOptions[settings['quality']]} · ${_videoOptions[settings['videoFormat']]}',
-          onTap: () => redraw(() => settingsSection = 'download'),
-        ),
-        settingsRow(
-          _settingsLabels['storage']!,
-          icon: Icons.folder_outlined,
-          value: rootName,
-          onTap: () => redraw(() => settingsSection = 'storage'),
-        ),
-        settingsRow(
-          _settingsLabels['network']!,
-          icon: Icons.wifi_rounded,
-          value: _networkOptions[networkMode],
-          onTap: () => redraw(() => settingsSection = 'network'),
-        ),
-        settingsRow(
-          _settingsLabels['accounts']!,
-          icon: Icons.person_outline_rounded,
-          value: needsAttention > 0
-              ? '확인 필요 $needsAttention개'
-              : saved.isNotEmpty
-              ? '${saved.length}개 연결'
-              : null,
-          onTap: () => redraw(() => settingsSection = 'accounts'),
-        ),
-        settingsRow(
-          _settingsLabels['app']!,
-          icon: Icons.tune_rounded,
-          value: theme,
-          onTap: () => redraw(() => settingsSection = 'app'),
-        ),
-      ],
-    };
-    return [
-      const SizedBox(height: 8),
-      for (var i = 0; i < rows.length; i++) ...[
-        rows[i],
-        if (i < rows.length - 1) const Divider(),
-      ],
-    ];
+  Future<void> shareReport({dynamic id}) async {
+    if (await confirm(
+      '진단 파일을 보낼까요?',
+      '문제를 찾는 데 필요한 기록만 담아요. 계정, 쿠키, 링크, 제목은 빠져요.',
+      yes: '보내기',
+      no: '취소',
+      danger: false,
+    )) {
+      await invoke('diagnosticsShare', {'id': ?id});
+    }
+  }
+
+  Future<void> clearTemporary() async {
+    if (!await confirm(
+      '임시 파일을 비울까요?',
+      '받다가 남은 조각만 지워요. 보관함 파일은 그대로예요.',
+      yes: '비우기',
+      no: '취소',
+      danger: false,
+    )) {
+      return;
+    }
+    if (await mutate('cleanup')) {
+      redraw(() {
+        fileDetails.clear();
+        requestedDetails.clear();
+      });
+      say('임시 파일을 비웠어요.');
+    }
+  }
+
+  Future<void> resetBrowser() async {
+    if (await confirm(
+          '앱 안 브라우저를 초기화할까요?',
+          '브라우저에 남은 방문 기록과 로그인을 지워요. 받기에 쓰는 로그인은 그대로예요.',
+          yes: '초기화',
+          no: '취소',
+        ) &&
+        await mutate('browserCookiesClear')) {
+      say('브라우저를 초기화했어요.');
+    }
   }
 
   Future<void> showLicenses() async {
     final text = await invoke('licenses');
     if (!mounted || text is! String) return;
-    await showDialog<void>(
-      context: pageContext,
-      builder: (context) => AlertDialog(
-        title: const Text('오픈소스 라이선스'),
-        content: SizedBox(
-          width: 600,
-          child: SingleChildScrollView(child: SelectableText(text)),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('닫기'),
+    await openPage<void>(
+      (context) => Scaffold(
+        appBar: pageBar(context, '오픈소스 라이선스'),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: SelectableText(
+              text,
+              style: const TextStyle(fontSize: 12, height: 1.5),
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
 
-  Set<String> get cookiePlatforms => {
-    'instagram',
-    'youtube',
-    'tiktok',
-    'x',
-    ...((snapshot['cookiePlatforms'] as List?) ?? const []).map((p) => '$p'),
-    ...asMaps(snapshot['cookies']).map((c) => '${c['platform']}'),
-  };
-
-  Widget cookieTile(String platform, {required bool connected}) {
-    final state = asMaps(snapshot['loginStates'])
-        .where((s) => s['platform'] == platform)
-        .firstOrNull;
-    final status = switch (state?['state']) {
-      'valid' => '로그인 확인됨',
-      'invalid' || 'expired' => '다시 연결 필요',
-      'unknown' => '확인 불가',
-      _ => '세션 저장됨',
-    };
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: PlatformMark(platform),
-      title: Text(platformName(platform)),
-      subtitle: connected ? Text(status) : null,
-      trailing: checkingLogins.contains(platform)
-          ? const SizedBox.square(
-              dimension: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Icon(Icons.chevron_right_rounded),
-      onTap: () => cookieDialog(platform, connected: connected),
-    );
+  Future<void> changeStorageLocation() async {
+    final choice = await menuSheet('저장할 곳', [
+      ('new', '새로 받는 것부터 바꾸기', Icons.folder_outlined, '받아 둔 파일은 지금 자리에 있어요'),
+      ('move', '받아 둔 파일도 옮기기', Icons.drive_file_move_outlined, '하나씩 확인하면서 옮겨요'),
+    ], sub: ownFolder ? '지금 폴더의 파일은 앱을 지우면 함께 지워져요' : null);
+    if (choice != null) {
+      await mutate('chooseRoot', {'migrate': choice == 'move'});
+    }
   }
 
-  Future<void> cookieDialog(String platform, {required bool connected}) async {
-    final action = await optionSheet(platformName(platform), {
-      'cookiesLogin': '브라우저로 로그인',
-      if (connected) 'cookiesCheck': '로그인 상태 확인',
-      'cookiesImport': '쿠키 파일 가져오기',
-      if (connected) 'cookiesDelete': '다운로드 연결 해제',
-    }, null);
-    if (action == null || !mounted) return;
-    if (action == 'cookiesCheck') {
-      if (!checkingLogins.add(platform)) return;
-      redraw(() {});
-      try {
-        await mutate(action, {'platform': platform});
-      } finally {
-        redraw(() => checkingLogins.remove(platform));
-      }
-      return;
-    }
-    if (action == 'cookiesDelete' &&
-        !await confirm(
-          '다운로드 연결 해제',
-          '${platformName(platform)}의 저장된 로그인 정보를 삭제할까요?',
-        )) {
-      return;
-    }
-    await mutate(action, {'platform': platform});
-    if (action == 'cookiesImport' || action == 'cookiesLogin') {
-      redraw(() => addingLogin = false);
-    }
+  Widget migrationCard(BuildContext context) {
+    final tone = Tone.of(context);
+    final migration = asMap(snapshot['storageMigration']);
+    final completed = asMap(settings['lastMigration']);
+    final now = migration.isNotEmpty;
+    if (!now && completed.isEmpty) return const SizedBox.shrink();
+    final failed = migration['state'] == 'failed';
+    final done = (migration['done'] as num?)?.toInt() ?? 0;
+    final total = (migration['total'] as num?)?.toInt() ?? 0;
+    final missing = (completed['missing'] as num?)?.toInt() ?? 0;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: failed ? tone.badPanel : tone.panel,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 6,
+        children: [
+          Text(
+            now
+                ? failed
+                      ? '파일을 다 옮기지 못했어요'
+                      : '파일을 옮기는 중이에요'
+                : '파일을 모두 옮겼어요',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+          Text(
+            now
+                ? [
+                    '$total개 중 $done개를 ‘${migration['destinationName'] ?? '새 폴더'}’로 옮겼어요.',
+                    if (failed) '${migration['error'] ?? ''}',
+                  ].where((s) => s.isNotEmpty).join('\n')
+                : missing > 0
+                ? '찾을 수 없는 파일 $missing개는 예전 자리의 기록으로 남겨 두었어요.'
+                : '‘${completed['destinationName'] ?? '새 폴더'}’에 있어요.',
+            style: TextStyle(fontSize: 14, height: 1.45, color: tone.muted),
+          ),
+          if (failed)
+            Btn('이어서 옮기기', () => mutate('migrationRetry'), look: Look.main)
+          else if (now)
+            LinearProgressIndicator(
+              value: total == 0 ? 0 : done / total,
+              minHeight: 4,
+              borderRadius: BorderRadius.circular(4),
+            ),
+        ],
+      ),
+    );
   }
 }

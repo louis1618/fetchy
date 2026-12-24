@@ -41,6 +41,7 @@ internal fun jsonObject(value: Any?): JSONObject = when (value) {
 /** Native state is the single source of truth, including while Flutter is absent. */
 class FetchyRuntime private constructor(val context: Context) {
     val store = Store(context)
+    internal val failures = FailureLog(store)
     val cookies = CookieVault(context)
     val storage = Storage(context, store)
     val engine = Engine(context, cookies)
@@ -132,7 +133,7 @@ class FetchyRuntime private constructor(val context: Context) {
         }, 350, TimeUnit.MILLISECONDS)
     }
 
-    @Synchronized fun enqueue(args: JSONObject) {
+    @Synchronized fun enqueue(args: JSONObject): List<String> {
         check(storage.migration() == null) { "Storage migration is pending" }
         storage.ensureRoot()
         val videoFormat = args.optString("videoFormat", store.settings().optString("videoFormat", "mp4"))
@@ -175,6 +176,16 @@ class FetchyRuntime private constructor(val context: Context) {
         }
         store.putMany("jobs", planned)
         emit()
+        return planned.map { it.getString("id") }
+    }
+
+    /** A post that asks for a sign-in may mean that the saved one has run out. */
+    internal fun recheckLogin(url: String, failure: FailureKind) {
+        if (failure != FailureKind.AUTH) return
+        val platform = runCatching { CookieVault.platformForUrl(url) }.getOrNull() ?: return
+        authChecks.execute {
+            if (runCatching { cookies.list().any { it.getString("platform") == platform } && loginChecks.check(platform).length() > 0 }.getOrDefault(false)) emit()
+        }
     }
 
     @Synchronized fun command(id: String, action: String) {
@@ -228,6 +239,7 @@ class FetchyRuntime private constructor(val context: Context) {
         return true
     }
     @Synchronized fun schedulingFailed(message: String) {
+        failures.record("background_start", "", IllegalStateException(message))
         Log.e("FetchyQueue", "schedule_failed ${message.replace(Regex("https?://\\S+"), "[URL]").take(250)}")
         store.list("jobs").filter { it.optString("state") == "queued" }.forEach {
             it.put("error", "대기열에 저장됨 · $message · 앱에서 재개해주세요"); store.put("jobs", it)
@@ -265,8 +277,8 @@ class FetchyRuntime private constructor(val context: Context) {
         val count = active.size
         val migration = storage.migration()
         return notificationBuilder(context, "downloads").setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(if (migration != null) "Fetchy · 저장 위치 이전" else "Fetchy · 다운로드 ${count}개 진행 중")
-            .setContentText(if (migration != null) "${migration.optInt("done")} / ${migration.optInt("total")}개 처리" else if (count == 0) "네트워크 또는 재시도 대기 중" else "알림을 눌러 진행 상황을 확인하세요")
+            .setContentTitle(if (migration != null) "Fetchy · 저장 위치 이전" else "${count}개 받는 중")
+            .setContentText(if (migration != null) "${migration.optInt("done")} / ${migration.optInt("total")}개 처리" else if (count == 0) "인터넷이 연결되면 이어서 받아요" else "눌러서 진행 상황 보기")
             .setContentIntent(openIntent()).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null, "앱 열기", openIntent()).build()).build()
     }
@@ -313,6 +325,7 @@ class FetchyRuntime private constructor(val context: Context) {
                 workers.execute { runJob(id) }
             } catch (error: Exception) {
                 active.remove(id); engine.discardReservation(id)
+                failures.record("job_start", job.optString("platform"), error)
                 job.put("state", "failed").put("error", "다운로드 실행 실패: ${error.message?.take(160) ?: error.javaClass.simpleName}")
                 store.put("jobs", job); resultNotification(job); emit()
             }
@@ -328,6 +341,7 @@ class FetchyRuntime private constructor(val context: Context) {
             wakeLock.acquire(6 * 60 * 60 * 1000L)
             var progressAt = 0L
             var progressStage = ""
+            val startedAt = SystemClock.elapsedRealtime()
             val output = engine.download(original, work) { stage, progress, bytes, total ->
                 val now = SystemClock.elapsedRealtime()
                 // HTTP emits for every 64 KiB. Persist at UI cadence instead of committing
@@ -362,7 +376,9 @@ class FetchyRuntime private constructor(val context: Context) {
                     "date_title" -> "${java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date(job.getLong("mediaDate")))}_$title"
                     else -> "${title}_$stableId"
                 }
+                val downloadedAt = SystemClock.elapsedRealtime()
                 val file = storage.publish(id, output, "$base.${output.extension}", engine.mime(output, job.getString("kind")), job.optString("folderId").takeIf { it.isNotBlank() })
+                Log.i("FetchyDownload", "saved platform=${job.optString("platform")} bytes=${output.length()} downloadMs=${downloadedAt - startedAt} publishMs=${SystemClock.elapsedRealtime() - downloadedAt}")
                 if (file.optBoolean("dateApplied", true).not() && settings.optString("fileDate") == "source") {
                     val warnings = job.optJSONArray("warnings") ?: JSONArray().also { job.put("warnings", it) }
                     warnings.put("저장소에서 파일 날짜를 변경하지 못했습니다. 앱에는 선택한 날짜를 보관합니다.")
@@ -395,6 +411,7 @@ class FetchyRuntime private constructor(val context: Context) {
                     val attempts = job.optInt("attempts") + 1
                     val failure = FailureKind.from(error)
                     val message = failure.message
+                    failures.record("download", job.optString("platform").ifBlank { FailureLog.platform(job.optString("sourceUrl")) }, error)
                     job.put("errorCode", failure.code).put("errorHelp", failure.help)
                     val retryable = failure.retryable
                     if (retryable && attempts <= store.settings().optInt("retries", 3)) {
@@ -412,7 +429,7 @@ class FetchyRuntime private constructor(val context: Context) {
     }
     private fun resultNotification(job: JSONObject) {
         if (!store.settings().optBoolean("notifications", true)) return
-        val n = notificationBuilder(context, "results").setSmallIcon(R.drawable.ic_notification).setContentTitle(if (job.optString("state") == "completed") "다운로드 완료" else "다운로드 실패")
+        val n = notificationBuilder(context, "results").setSmallIcon(R.drawable.ic_notification).setContentTitle(if (job.optString("state") == "completed") "보관함에 넣었어요" else "저장하지 못했어요")
             .setContentText(job.optString("title")).setContentIntent(openIntent()).setAutoCancel(true).build()
         runCatching { notificationManager().notify(job.getString("id").hashCode(), n) }
     }
@@ -526,8 +543,8 @@ class RestartReceiver : BroadcastReceiver() {
         runtime.io.execute {
             try {
                 if (runtime.hasPending()) {
-                    val n = notificationBuilder(context, "results").setSmallIcon(R.drawable.ic_notification).setContentTitle("Fetchy 다운로드 복구")
-                        .setContentText("앱을 열어 중단된 다운로드를 재개하세요")
+                    val n = notificationBuilder(context, "results").setSmallIcon(R.drawable.ic_notification).setContentTitle("받다가 멈춘 파일이 있어요")
+                        .setContentText("앱을 열면 이어서 받아요")
                         .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).setAutoCancel(true).build()
                     context.getSystemService(NotificationManager::class.java).notify(101, n)
                 }

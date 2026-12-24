@@ -18,6 +18,7 @@ internal class Diagnostics(private val context: Context, private val store: Stor
             .put("abi", JSONArray(Build.SUPPORTED_ABIS.toList())).put("createdAt", System.currentTimeMillis())
             .put("engine", JSONObject().apply { for (key in listOf("status", "ytDlp", "python", "wrapper", "quickjsVersion")) if (engine[key] != null) put(key, engine[key]) })
             .put("settings", JSONObject().apply { for (key in listOf("quality", "videoFormat", "audioFormat", "wifiOnly", "mobileData", "concurrency", "retries", "resume")) put(key, settings.opt(key)) })
+            .put("phone", PhoneState(context, store).report()).put("failures", JSONArray(FailureLog(store).recent()))
             .put("jobs", JSONArray(selected.map { job ->
                 val kind = if (job.optString("error").isBlank() && job.optString("state") != "failed") null
                     else if (job.has("errorCode")) FailureKind.byCode(job.optString("errorCode")) else FailureKind.from(java.io.IOException(job.optString("error")))
@@ -30,7 +31,7 @@ internal class Diagnostics(private val context: Context, private val store: Stor
         directory.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 86400000 }?.forEach { it.delete() }
         val file = File.createTempFile("fetchy-diagnostic-", ".json", directory)
         file.writeText(report(engine, jobId).toString(2))
-        val uri = FileProvider.getUriForFile(context, "com.luverse.fetchy.share", file)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.share", file)
         val intent = Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, uri)
             .apply { clipData = ClipData.newRawUri("Fetchy 진단", uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         context.startActivity(Intent.createChooser(intent, "문제 진단 공유").apply {

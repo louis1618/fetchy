@@ -1,6 +1,23 @@
 # 검증 결과
 
-2026-10-08 검증. 최신 산출물은 **1.0.5+6**이며 로컬 설치용 debug 키로 서명한 **release 빌드**입니다. APK는 [ARM64](../artifacts/Fetchy-arm64.apk), [x86_64](../artifacts/Fetchy-x86_64.apk), [SHA-256](../artifacts/SHA256SUMS.txt)을 제공합니다. 최신 스토리 URL·쿠키 경로 결과는 마지막 절에 기록하고 이전 버전의 검증 기록도 보존합니다.
+## 2.0.0
+
+2026-12-24, [GitHub Actions 실행 51581967027](https://github.com/louis1618/fetchy/actions/runs/51581967027)의 release APK를 Android 13·16 에뮬레이터에 설치해 공유 창에서 실제 공개 링크를 저장했습니다. 위젯 50개와 JVM 검사도 통과했습니다.
+
+| 항목 | 결과 |
+| --- | --- |
+| 저장·재생 검증 | X(영상·사진·GIF·혼합), Instagram(릴스·사진·공유 링크), TikTok, Facebook, Pinterest, Bluesky, LinkedIn, 네이버TV, Streamable, Threads, 네이버 카페, Telegram, Imgur, Rumble |
+| 분석 시간 | 대부분 1~4초. 사진 58장짜리 네이버 카페 글은 약 8초 |
+| 네이버 블로그 | 앞선 두 실행은 통과, 이 실행은 HTTP 403. 이후 모바일 주소로 다시 읽도록 보완 |
+| YouTube | 3개 중 1개 저장. 나머지는 앱 없이 같은 서버에서 요청해도 봇 확인을 요구 |
+| Reddit | 실행 서버의 주소가 거절됨(앱 없이도 HTTP 403). 다른 네트워크에서는 추출 확장이 영상·갤러리를 읽음 |
+| 화면 | 로그인 페이지 5개 열림, 보관함 영상 재생, 복사한 링크 제안, 연달아 공유한 링크 저장 |
+
+실제 계정 로그인과 로그인이 필요한 글, 실제 휴대폰에서의 2.0.0은 이 실행에서 확인하지 않았습니다. 아래는 이전 버전의 기록입니다.
+
+## 1.0.x
+
+2026-10-08 검증. 당시 산출물은 **1.0.5+6**이며 로컬 설치용 debug 키로 서명한 **release 빌드**입니다. APK는 [ARM64](../artifacts/Fetchy-arm64.apk), [x86_64](../artifacts/Fetchy-x86_64.apk), [SHA-256](../artifacts/SHA256SUMS.txt)을 제공합니다. 최신 스토리 URL·쿠키 경로 결과는 마지막 절에 기록하고 이전 버전의 검증 기록도 보존합니다.
 
 ## 초기 독립 앱 실행 결과
 

@@ -17,7 +17,8 @@ open class MainActivity : FlutterActivity() {
     private lateinit var runtime: FetchyRuntime
     private var events: EventChannel.EventSink? = null
     private var pendingPicker: MethodChannel.Result? = null
-    private var browserLogin: MethodChannel.Result? = null
+    protected var native: MethodChannel? = null
+    private var pendingClipboard: MethodChannel.Result? = null
     private var cookiePlatform: String? = null
     private var pickerMigrate = false
     private var analysisId: String? = null
@@ -29,14 +30,21 @@ open class MainActivity : FlutterActivity() {
         flutterEngine.platformViewsController.registry.registerViewFactory(
             "com.luverse.fetchy/browser", BrowserViewFactory(flutterEngine.dartExecutor.binaryMessenger)
         )
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "com.luverse.fetchy/login", LoginViewFactory(flutterEngine.dartExecutor.binaryMessenger)
+        )
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "com.luverse.fetchy/player", PlayerViewFactory(flutterEngine.dartExecutor.binaryMessenger)
+        )
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "com.luverse.fetchy/events").setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, sink: EventChannel.EventSink) { events = sink; runtime.addListener(listener) }
             override fun onCancel(arguments: Any?) { runtime.removeListener(listener); events = null }
         })
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.luverse.fetchy/native").setMethodCallHandler(::handle)
+        native = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.luverse.fetchy/native").also { it.setMethodCallHandler(::handle) }
     }
     override fun onResume() {
         super.onResume()
+        FetchyRuntime.get(this).engine.warmUp()
         if (::runtime.isInitialized) runtime.io.execute {
             runtime.emit()
             if (runtime.hasPending()) runOnUiThread {
@@ -45,7 +53,17 @@ open class MainActivity : FlutterActivity() {
             }
         }
     }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) answerClipboard()
+    }
+    private fun answerClipboard() {
+        val pending = pendingClipboard ?: return
+        pendingClipboard = null
+        pending.success(runCatching { CopiedLink(this).take() }.getOrNull())
+    }
     override fun onDestroy() {
+        pendingClipboard = null
         if (::runtime.isInitialized) {
             analysisId?.let { runtime.engine.cancel(it) }
             previewId?.let { runtime.engine.cancel(it) }
@@ -72,7 +90,18 @@ open class MainActivity : FlutterActivity() {
                 return
             }
             "initialShare" -> { result.success(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()); return }
-            "finishShare" -> { result.success(null); finish(); return }
+            "finishShare" -> {
+                result.success(null)
+                if (args.optBoolean("open")) packageManager.getLaunchIntentForPackage(packageName)?.let(::startActivity)
+                finish(); return
+            }
+            "copiedLink" -> {
+                // Android hands out the clipboard only to the window in front.
+                pendingClipboard?.success(null)
+                pendingClipboard = result
+                if (hasWindowFocus()) answerClipboard()
+                return
+            }
             "chooseRoot" -> {
                 if (pendingPicker != null) { result.error("busy", "다른 선택 화면이 열려 있습니다.", null); return }
                 pendingPicker = result
@@ -91,19 +120,8 @@ open class MainActivity : FlutterActivity() {
                 manager.removeAllCookies { manager.flush(); result.success(null) }
                 return
             }
-            "cookiesLogin" -> {
-                val login = Intent(this, WebLoginActivity::class.java).putExtra("platform", args.getString("platform"))
-                if (args.optBoolean("returnResult")) {
-                    if (browserLogin != null) { result.error("busy", "로그인 화면이 열려 있습니다.", null); return }
-                    browserLogin = result
-                    startActivityForResult(login, 304)
-                } else {
-                    startActivity(login)
-                    result.success(null)
-                }
-                return
-            }
         }
+        val startedAt = android.os.SystemClock.elapsedRealtime()
         val requestId = if (call.method in listOf("analyze", "preview")) "${call.method}-${UUID.randomUUID()}" else null
         if (requestId != null) {
             if (call.method == "preview") {
@@ -113,7 +131,7 @@ open class MainActivity : FlutterActivity() {
             }
             runtime.engine.reserve(requestId)
         }
-        (when (call.method) { "analyze" -> runtime.analyses; "preview" -> runtime.previews; "cookiesCheck" -> runtime.authChecks; else -> runtime.io }).execute {
+        (when (call.method) { "analyze" -> runtime.analyses; "preview" -> runtime.previews; "cookiesCheck", "loginVerify" -> runtime.authChecks; else -> runtime.io }).execute {
             try {
                 val value: Any? = when (call.method) {
                     "snapshot" -> runtime.snapshot()
@@ -123,6 +141,7 @@ open class MainActivity : FlutterActivity() {
                     "preview" -> runtime.engine.preview(args.getString("url"), requestId!!)?.toMap()
                     "analyze" -> runtime.engine.analyze(args.getString("url"), requestId!!, args.optBoolean("fullFormats")).also { analysis ->
                         if (!args.optBoolean("remember", true)) return@also
+                        CopiedLink(this).done(args.getString("url"))
                         val source = analysis.getString("sourceUrl")
                         val recent = JSONObject().put("id", source).put("sourceUrl", source).put("title", analysis.optString("title"))
                             .put("platform", analysis.optString("platform")).put("analyzedAt", System.currentTimeMillis())
@@ -130,7 +149,9 @@ open class MainActivity : FlutterActivity() {
                         runtime.store.put("recentLinks", recent)
                         runtime.store.list("recentLinks").sortedByDescending { it.optLong("analyzedAt") }.drop(100).forEach { runtime.store.delete("recentLinks", it.getString("id")) }
                     }.toMap()
-                    "enqueue" -> { runtime.enqueue(args); null }
+                    "enqueue" -> runtime.enqueue(args)
+                    "fileBytes" -> runtime.storage.readFile(args.getString("id"), 64L * 1024 * 1024)
+                    "loginVerify" -> mapOf("saved" to runtime.loginChecks.keepBrowserLogin(args.getString("platform"), args.optBoolean("asked")))
                     "ensureRoot" -> { runtime.storage.ensureRoot(); null }
                     "migrationRetry" -> { runtime.retryMigration(); null }
                     "command" -> { runtime.command(args.getString("id"), args.getString("action")); null }
@@ -144,7 +165,6 @@ open class MainActivity : FlutterActivity() {
                     "folderOpen" -> { runtime.storage.openFolder(args.getString("id")); null }
                     "fileOpen" -> { runtime.storage.openFile(args.getString("id")); null }
                     "fileShare" -> { runtime.storage.openFile(args.getString("id"), true); null }
-                    "filePlay" -> { val id = args.getString("id"); check(runtime.store.get("files", id) != null); runOnUiThread { startActivity(Intent(this, PlaybackActivity::class.java).putExtra("id", id)) }; null }
                     "cookiesCheck" -> runtime.loginChecks.check(args.getString("platform")).toMap()
                     "diagnosticsShare" -> { Diagnostics(this, runtime.store).share(runtime.engine.info().toMap(), args.optString("id").takeIf { it.isNotBlank() }); null }
                     "fileDelete" -> { runtime.storage.deleteFile(args.getString("id")); null }
@@ -157,7 +177,7 @@ open class MainActivity : FlutterActivity() {
                         null
                     }
                     "settingsSet" -> { validateSetting(args.getString("key"), args.get("value")); runtime.store.setting(args.getString("key"), args.get("value")); null }
-                    "cookiesDelete" -> { runtime.cookies.delete(args.getString("platform")); null }
+                    "cookiesDelete" -> { runtime.cookies.delete(args.getString("platform")); CookieVault.clearBrowser(args.getString("platform")); null }
                     "cleanup" -> { runtime.cleanup(); null }
                     else -> { runOnUiThread { result.notImplemented() }; return@execute }
                 }
@@ -175,7 +195,11 @@ open class MainActivity : FlutterActivity() {
                         result.success(value)
                     }
                 }
-            } catch (error: Exception) { val failure = FailureKind.from(error); runOnUiThread { result.error(failure.code, failure.message, mapOf("help" to failure.help, "retryable" to failure.retryable)) } }
+            } catch (error: Exception) {
+                val failure = FailureKind.from(error)
+                if (call.method == "analyze") runtime.recheckLogin(args.optString("url"), failure)
+                runtime.failures.record(call.method, args.optString("url").let { if (it.isBlank()) "" else FailureLog.platform(it) }, error, android.os.SystemClock.elapsedRealtime() - startedAt)
+                runOnUiThread { result.error(failure.code, failure.message, mapOf("help" to failure.help, "retryable" to failure.retryable)) } }
             finally {
                 if (requestId != null) {
                     runtime.engine.discardReservation(requestId)
@@ -205,12 +229,6 @@ open class MainActivity : FlutterActivity() {
     @Deprecated("Android activity result bridge")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 304) {
-            val pending = browserLogin
-            browserLogin = null
-            pending?.success(resultCode == Activity.RESULT_OK)
-            return
-        }
         if (requestCode !in listOf(301, 302)) return
         val result = pendingPicker ?: return
         pendingPicker = null
@@ -234,4 +252,10 @@ open class MainActivity : FlutterActivity() {
 class ShareActivity : MainActivity() {
     override fun getInitialRoute() = "/share"
     override fun getBackgroundMode() = BackgroundMode.transparent
+    /** A second link shared while the window is still open replaces the first one. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { native?.invokeMethod("shared", it.toString()) }
+    }
 }

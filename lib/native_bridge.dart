@@ -8,6 +8,12 @@ class NativeBridge {
   Future<dynamic> call(String method, [Map<String, dynamic>? arguments]) =>
       methods.invokeMethod<dynamic>(method, arguments);
 
+  /// Another link arrived in the share window that is already open.
+  void onShared(void Function(String text) handle) =>
+      methods.setMethodCallHandler((call) async {
+        if (call.method == 'shared') handle('${call.arguments}');
+      });
+
   Stream<Map<String, dynamic>> get snapshots =>
       events.receiveBroadcastStream().map(asMap);
 }
@@ -19,17 +25,6 @@ Map<String, dynamic> asMap(dynamic value) => value is Map
 List<Map<String, dynamic>> asMaps(dynamic value) => value is List
     ? value.whereType<Map>().map(asMap).toList()
     : <Map<String, dynamic>>[];
-
-String bytesLabel(dynamic value) {
-  final bytes = value is num ? value.toDouble() : 0.0;
-  if (bytes <= 0) return '크기 미정';
-  if (bytes < 1024) return '${bytes.toInt()} B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
-}
 
 const defaultSettings = <String, dynamic>{
   'quality': 1080,

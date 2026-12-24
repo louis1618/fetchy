@@ -67,12 +67,12 @@ See [ui-redesign.md](ui-redesign.md). Flutter presentation is split across `lib/
 
 ## 공개 미디어 접근과 공유 분석
 
-- X: `https://api.fxtwitter.com/i/status/{postId}` → `tweet.media.all`의 원본 → 실패 시 기기 내 yt-dlp `twitter:api=syndication` → 기본 추출기. 보조 API 요청은 고정 헤더와 게시물 ID만 사용하며 CookieVault에 접근하지 않습니다. 민감 콘텐츠 플래그로 미디어를 임의 차단하지 않습니다.
+- X: `https://api.fxtwitter.com/i/status/{postId}` → `tweet.media.all`의 원본 → 실패하거나 0.8초 안에 답이 없으면 `https://api.vxtwitter.com/i/status/{postId}`를 함께 조회. 화질 목록이 모두 있는 첫 답을 1.8초까지 우선하고, 그 뒤에는 두 번째 답(최고 화질 하나)을 사용(`vxTweet`이 같은 모양으로 바꿈) → 실패 시 기기 내 yt-dlp `twitter:api=syndication` → 기본 추출기. 보조 API 요청은 고정 헤더와 게시물 ID만 사용하며 CookieVault에 접근하지 않습니다. 민감 콘텐츠 플래그로 미디어를 임의 차단하지 않습니다. X는 민감한 글을 비로그인 요청에 숨기므로 이 두 조회가 막히면 로그인이 필요합니다. 글 자체에 미디어가 없으면 인용한 글의 미디어를 씁니다(`xPostMedia`).
 - X 영상 원본은 HTTPS `video.twimg.com` MP4, 사진은 `pbs.twimg.com/media/`만 허용합니다. HLS·외부 URL·미리보기는 원본으로 선택하지 않습니다. `/vid/가로x세로/`와 `/vid/avc1/가로x세로/`를 읽어 실제 화질을 분류합니다. 영상 화질 ID는 CDN 경로로, 자산 ID는 게시물·미디어 ID로 고정합니다. URL 만료 재분석에서도 같은 선택이 있어야 이어서 처리하며 원래 선택 객체에 검증 메타데이터를 반영합니다. `/video/N`, `/photo/N`, `/i/web/status/`도 처리합니다.
 - 영상에서 선택한 M4A/MP3/Opus는 기존 직접 다운로드·FFmpeg 오디오 추출 경로를 사용합니다. GIF에는 오디오 출력을 만들지 않습니다. yt-dlp syndication 분석에서 고른 형식은 다운로드에도 같은 옵션과 익명 모드를 보존합니다.
 - 공유 진입 시 설정 스냅샷과 분석을 병렬 요청하되, 저장된 화질 설정을 적용한 뒤 기본 선택을 결정합니다. 엔진 버전 조회는 분석 대기열을 점유하지 않습니다. Activity 종료/새 분석 시 이전 작업을 취소하며 아직 실행하지 않은 예약도 정리합니다.
-- 성공한 분석은 Room `analysisCache`에 최대 8개·응답당 512KiB·2분 보관합니다. 정규화한 URL·암호화 쿠키 파일 수정 상태·전체 화질 분석 여부를 키로 사용하며 쿠키 내용은 키에 넣지 않습니다. 앱 프로세스 재시작 후에도 재사용하고 캐시 정리 설정에서 삭제합니다. 만료 CDN URL을 새로 고칠 때는 캐시를 우회합니다.
-- 분석은 요청별 socket timeout 8초, 재시도 1회, 추출기 재시도 0회, yt-dlp 실행당 30초 제한을 적용합니다. X 보조 API에는 5초 연결/읽기 제한과 1MiB 응답 제한이 있습니다. 파일 전송의 기존 20초/3회 정책은 유지합니다. 일시 네트워크·삭제/미제공·원본 형식 없음·실제 로그인 제한을 구분해 표시합니다.
+- 성공한 분석은 Room `analysisCache`에 최대 8개·응답당 512KiB·10분 보관합니다. 정규화한 URL·암호화 쿠키 파일 수정 상태·전체 화질 분석 여부를 키로 사용하며 쿠키 내용은 키에 넣지 않습니다. 앱 프로세스 재시작 후에도 재사용하고 캐시 정리 설정에서 삭제합니다. 만료 CDN URL을 새로 고칠 때는 캐시를 우회합니다.
+- 분석은 요청별 socket timeout 8초, 재시도 1회, 추출기 재시도 0회, yt-dlp 실행당 90초 제한(실기기 첫 분석이 약 20초라 30초에서 늘림, 초과 시 `analysis_timeout`)을 적용합니다. X 보조 API에는 5초 연결/읽기 제한과 1MiB 응답 제한이 있습니다. 파일 전송의 기존 20초/3회 정책은 유지합니다. 일시 네트워크·삭제/미제공·원본 형식 없음·실제 로그인 제한을 구분해 표시합니다.
 
 외부 보조 API가 공개 미디어를 반환하지 못하면 로그인·삭제·지역/플랫폼 제한이 남을 수 있습니다. 다른 플랫폼의 분석은 기존 로컬 엔진을 사용합니다.
 
@@ -80,7 +80,7 @@ See [ui-redesign.md](ui-redesign.md). Flutter presentation is split across `lib/
 
 - `MainActivity.preview` → `Runtime.previews`(2개 스레드) → `Engine.preview`: `title/thumbnail/platform/sourceUrl`만 반환합니다. `assets`가 없으므로 대기열 등록에 사용할 수 없습니다. 다운로드·전체 분석 대기열과 독립적입니다.
 - `Engine.preview`는 연결·읽기 3초, 전체 요청 8초의 중단을 적용합니다. 응답은 최대 1MiB이며 HTML은 head가 끝나면 읽기를 멈춥니다. 공개 요청에는 사용자 쿠키를 내보내지 않습니다. 이미지 URL도 공개 주소인지 확인합니다.
-- Flutter는 `analysisEpoch`로 늦게 도착한 응답을 무시합니다. 뒤로 가기·Activity 종료·새 요청은 해당 분석/미리보기를 취소합니다. 10초 뒤에는 대기 표시를 다시 시도·원본 열기로 바꾸며 실제 완료·실패를 별도로 반영합니다.
+- Flutter는 `analysisEpoch`로 늦게 도착한 응답을 무시합니다. 뒤로 가기·Activity 종료·새 요청은 해당 분석/미리보기를 취소합니다. 10초 뒤에도 분석은 계속되므로 진행 표시를 유지하고 안내 문구와 원본 열기만 추가합니다. 다시 시도는 진행 중인 분석을 취소하고 처음부터 시작하므로 실제로 실패한 뒤에만 표시합니다.
 - Instagram `parseInstagramEmbed`는 게시물 ID·공개 GraphVideo/GraphImage·모든 carousel 항목을 확인합니다. 명시된 원본만 다운로드 형식으로 만들며 썸네일을 영상/이미지 원본으로 바꾸지 않습니다. 불완전한 carousel은 전체 엔진으로 돌아갑니다. 표시용 Graph dimensions를 영상 해상도로 쓰지 않고, 저장 시 ffprobe 결과를 기록합니다.
 - 1.0.8에서 추가 화질 검색 UI를 제거했습니다. 실제 형식 목록은 설정 이하 최고 또는 실제 최고 화질을 선택합니다. Instagram 임베드에는 `automatic` 선택과 원본 대체 형식을 넣으며 다운로드 단계에서 yt-dlp `res` 정렬로 선택합니다. 화질 확인 시간은 미리보기에 추가되지 않습니다. 실패하면 경고와 원본의 실제 해상도를 기록합니다. 내부 `fullFormats`는 만료 URL·선택 자막 복구에 사용합니다.
 
@@ -89,8 +89,8 @@ See [ui-redesign.md](ui-redesign.md). Flutter presentation is split across `lib/
 | 위치/레코드 | 범위·수명 |
 | --- | --- |
 | Room `previewCache` | 공개 제목/썸네일, 최대 32개·10분 |
-| Room `analysisCache` | 실제 자산·형식, 최대 8개·결과당 512KiB·2분 |
-| `noBackupFilesDir/resolved-media` | yt-dlp 해석 결과, 최대 8개·각 2MiB·2분. 쿠키/인증 헤더 제거, 소스·자산·포맷·쿠키 수정 상태 검증 |
+| Room `analysisCache` | 실제 자산·형식, 최대 8개·결과당 512KiB·10분 |
+| `noBackupFilesDir/resolved-media` | yt-dlp 해석 결과, 최대 8개·각 2MiB·1시간(만료된 주소는 다운로드 때 다시 해석). 쿠키/인증 헤더 제거, 소스·자산·포맷·쿠키 수정 상태 검증 |
 | `noBackupFilesDir/extractor-cache` | 공통 플레이어/EJS 처리. 요청 시작 시 32MiB·7일 기준 정리 |
 | `noBackupFilesDir/youtubedl-android/yt-dlp/fetchy-modules` | 동일 APK 번들의 설치 코드와 Python 컴파일 결과. 번들/설치 버전 변경 시 재설치 |
 
@@ -98,8 +98,11 @@ URL 별칭은 YouTube 단일 영상, Instagram 동일 shortcode, X 동일 게시
 
 ### 파일 전송
 
-- `httpSource`는 안전한 HTTP 형식에만 직접 전송을 연결합니다. 별도 인증 헤더가 필요한 형식, manifest·fragment 전송은 기존 엔진을 사용합니다. YouTube·TikTok은 각각 GVS 요청 규칙/익명 세션 때문에 기존 yt-dlp 전송을 사용합니다. TikTok은 해석 JSON을 전송에 재사용하지 않습니다.
-- `downloadSources`는 선택한 영상·음성 URL을 `work/<job>/streams/0,1`에 저장하고 FFmpeg로 그대로 병합합니다. 기존 Range·ETag 검증을 재사용하고, 일시정지 시 부분 파일을 남겨 다음 Engine에서도 재개합니다. 이어받기 설정이 꺼져 있으면 스트림 임시 폴더도 지웁니다.
+- `httpSource`는 안전한 HTTP 형식에만 직접 전송을 연결합니다. 별도 인증 헤더가 필요한 형식, manifest·fragment 전송은 기존 엔진을 사용합니다. YouTube는 긴 단일 요청을 재생 속도로 제한하므로 크기를 아는 형식만 `ranged`로 4MiB씩 4개를 동시에 받습니다. TikTok은 익명 세션 때문에 기존 yt-dlp 전송을 사용합니다. TikTok은 해석 JSON을 전송에 재사용하지 않습니다.
+- `WarmEngine`은 Python 시작과 yt-dlp 읽기를 끝낸 프로세스 하나를 미리 대기시킵니다. 요청 하나를 처리하고 끝나므로 링크 사이에 상태를 공유하지 않으며, 3분 동안 쓰지 않으면 종료합니다. 대기 프로세스가 없거나 시작에 실패하면 기존 방식으로 실행합니다.
+- YouTube 단일 영상은 JavaScript 해석이 필요 없는 `visionos` 클라이언트만 먼저 요청합니다(`player_skip=js`, `skip=hls,dash`, 쿠키 없음). 비공개·연령 제한·봇 확인·생방송 등으로 실패하면 기존 전체 분석을 실행합니다.
+- Instagram 게시물은 공개 임베드를 먼저 읽습니다. 사진은 임베드 원본으로 끝내고, 영상은 전체 화질 확인을 최대 2.5초까지 기다립니다. 그때까지 끝나지 않으면 임베드로 화면을 먼저 열고 `automatic` 형식이 다운로드 때 확인 결과를 사용합니다.
+- `downloadSources`는 선택한 영상·음성 URL을 `work/<job>/streams/0,1`에 저장하고 FFmpeg로 저장할 컨테이너에 바로 병합합니다(담을 수 없으면 MKV로 병합 후 변환). 기존 Range·ETag 검증을 재사용하고, 일시정지 시 부분 파일을 남겨 다음 Engine에서도 재개합니다. 이어받기 설정이 꺼져 있으면 스트림 임시 폴더도 지웁니다.
 - `resolvedInfo` 토큰으로 비공개 해석 JSON을 가져와 `--load-info-json` 전송을 시도합니다. 만료·접근 거부 시 원래 소스와 정확한 자산/포맷을 이용하는 기존 경로로 돌아갑니다. 작업 폴더의 임시 JSON은 종료 시 삭제합니다. 실제 형식이 없으면 임의 화질로 대체하지 않습니다.
 - HTTP 원본이 있는 같은 해상도는 기본 선택에서 우선하지만 사용자가 고른 형식은 유지합니다. 엔진 fragment 동시 전송은 3개입니다. 전체 동시 다운로드 수 설정은 유지합니다.
 - Runtime의 진행 기록은 같은 단계에서 250ms마다 Room에 반영합니다. 단계 전환·최종 상태는 즉시 기록합니다. 부분 파일 복구는 실제 파일·ETag 기준이므로 DB의 바이트 숫자에 의존하지 않습니다.
@@ -135,6 +138,8 @@ yt-dlp APK asset은 `#!/usr/bin/env python3\n` 23바이트가 앞에 있는 zipa
 
 [fetchy_photos.py](../android/app/src/main/assets/fetchy_photos.py)는 TikTok `imagePost.images.imageURL`, Pinterest `images.orig`, Reddit `gallery_data`의 유효한 원본·직접 이미지 게시물, Bluesky 레코드의 원본 blob을 보존합니다. TikTok 사진 링크는 독립적인 `TikTokPhotoIE`로 등록합니다. 기본 lazy 추출기 정규식은 사진 경로를 선택하지 않기 때문입니다. 사진 게시물 음악은 별도 오디오 자산이며 활성 탭의 선택만 등록하는 기존 UI를 사용합니다.
 
+[fetchy_posts.py](../android/app/src/main/assets/fetchy_posts.py)는 번들 yt-dlp가 받지 못하는 공개 글을 맡습니다. Threads, 네이버 블로그·카페, Telegram, Imgur, Flickr, WordPress는 글 페이지에서 사진과 영상을 읽고, Rumble은 공개 임베드에서 영상 파일을 읽습니다. 앱은 세 확장을 `fetchy-extractors`에 함께 설치합니다.
+
 [Instagram 확장](../android/app/src/main/assets/fetchy_instagram_story.py)은 스토리 사진 외에 인증 API의 `media_type=1` 게시물·캐러셀 사진도 보존합니다. `fetchy_original_image`와 `fetchy-image` 형식이 모두 있는 결과만 공통 사진 경로로 전달하고 플랫폼 CDN/원본 blob 주소를 검증합니다. OG 이미지·영상 포스터를 다운로드 원본으로 승격하지 않습니다. 사진 분석에는 `--ignore-no-formats-error`를 사용하지만 파서가 유효한 원본을 찾지 못하면 여전히 실패합니다.
 
 공통 포맷 파서는 코덱 이름이 없는 Naver TV 포맷의 실제 해상도·오디오 비트레이트도 사용하며 명시적인 `none`은 그대로 존중합니다. 영상·오디오가 합쳐진 포맷만 있는 경우에도 해당 영상에서 M4A·MP3·Opus를 추출하는 선택을 제공합니다. 명시적인 오디오 전용 포맷이 있으면 기존 선택을 재사용합니다. 전송·변환·파일 검증·SAF 게시·작업 복구는 기존 실행기를 그대로 사용합니다. 분석 캐시 키는 새 규칙에 맞춰 갱신하며 다운로드 작업/파일 DB 마이그레이션은 필요하지 않습니다.
@@ -149,4 +154,4 @@ yt-dlp APK asset은 `#!/usr/bin/env python3\n` 23바이트가 앞에 있는 zipa
 
 ## 1.0.8 선택 기능
 
-[기능별 데이터·채널·제한](download-extras.md)을 참고하세요. `LoginChecks`, `DownloadFailure`, `Diagnostics`, `MediaExtras`, `PlaybackActivity`를 추가하고 기존 `Storage` 전송 저널과 `Runtime` 백그라운드 실행기를 확장합니다. 새 서버·Flutter 재생 플러그인·DB 버전 변경은 없습니다. 기존 레코드에 선택적 JSON 필드를 저장합니다.
+[기능별 데이터·채널·제한](download-extras.md)을 참고하세요. `LoginChecks`, `DownloadFailure`, `Diagnostics`, `MediaExtras`, `PlayerView`를 추가하고 기존 `Storage` 전송 저널과 `Runtime` 백그라운드 실행기를 확장합니다. 새 서버·Flutter 재생 플러그인·DB 버전 변경은 없습니다. 기존 레코드에 선택적 JSON 필드를 저장합니다.

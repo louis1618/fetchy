@@ -28,8 +28,13 @@ android {
         if (project.findProperty("split-per-abi")?.toString() != "true") {
             ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }
+        // A trial build installs beside the released app, leaving its files and sign-ins alone.
+        val trial = System.getenv("FETCHY_TRIAL") == "1"
+        if (trial) applicationIdSuffix = ".trial"
+        manifestPlaceholders["appLabel"] = if (trial) "Fetchy 시험판" else "Fetchy"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    buildFeatures { buildConfig = true }
     packaging { jniLibs { useLegacyPackaging = true; pickFirsts += "**/libffmpeg.zip.so"; keepDebugSymbols += "**/*.zip.so"; excludes += listOf("**/armeabi-v7a/**", "**/x86/**") } }
     buildTypes {
         release {
@@ -49,6 +54,7 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("androidx.core:core-ktx:1.16.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

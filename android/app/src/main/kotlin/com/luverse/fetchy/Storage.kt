@@ -256,8 +256,9 @@ class Storage(private val context: Context, private val store: Store) {
         val target = staged(op, parent, op.getString("mime"))
         if (!op.optBoolean("verified")) {
             val source = File(op.getString("source"))
-            source.inputStream().use { input -> resolver.openOutputStream(target, "wt")!!.use { input.copyTo(it) } }
-            check(source.inputStream().use { digest(it) } == resolver.openInputStream(target)!!.use { digest(it) }) { "Publish verification failed" }
+            val sent = MessageDigest.getInstance("SHA-256")
+            java.security.DigestInputStream(source.inputStream(), sent).use { input -> resolver.openOutputStream(target, "wt")!!.use { input.copyTo(it, 262144) } }
+            check(sent.digest().joinToString("") { "%02x".format(it) } == resolver.openInputStream(target)!!.use { digest(it) }) { "Publish verification failed" }
             op.put("verified", true); store.put("folderOps", op)
         }
         val result = finalizeTarget(op, parent, target)
@@ -564,13 +565,18 @@ class Storage(private val context: Context, private val store: Store) {
         }
         return children(parent).any { DC.getDocumentId(it.uri) == DC.getDocumentId(uri(record)) }
     }
+    fun readFile(id: String, limit: Long): ByteArray {
+        val record = file(id)
+        require(record.optLong("size") <= limit) { "File is too large to preview" }
+        return resolver.openInputStream(uri(record))!!.use { it.readBytes() }
+    }
     fun openFile(id: String, share: Boolean = false) {
         val record = file(id); val document = uri(record)
         val intent = if (share) Intent(Intent.ACTION_SEND).setType(record.getString("mime"))
             .putExtra(Intent.EXTRA_STREAM, document) else Intent(Intent.ACTION_VIEW).setDataAndType(document, record.getString("mime"))
         intent.clipData = ClipData.newRawUri(record.getString("name"), document)
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        val launch = if (share) Intent.createChooser(intent, "Share file").apply {
+        val launch = if (share) Intent.createChooser(intent, "공유").apply {
             clipData = intent.clipData
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         } else intent

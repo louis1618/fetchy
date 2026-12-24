@@ -75,9 +75,13 @@ class FeatureUpgradeDeviceTest {
         try {
             store.put("jobs", JSONObject().put("id", id).put("state", "failed").put("kind", "video").put("sourceUrl", "https://private.example/SECRET")
                 .put("title", "PRIVATE_TITLE").put("asset", JSONObject().put("cookies", "SECRET_COOKIE")).put("error", "login required Authorization: SECRET_HEADER"))
-            val report = Diagnostics(context, store).report(mapOf("status" to "ready", "ytDlp" to "2026.08.19", "cookie" to "ENGINE_SECRET"), id)
+            FailureLog(store).record("analyze", "X (Twitter)", java.io.IOException("ERROR: [twitter] 1065692031626829824: \"PRIVATE_TITLE\" https://x.com/SECRET auth_token=SECRET HTTP Error 403: Forbidden"))
+            val report = Diagnostics(context, store).report(mapOf("status" to "ready", "ytDlp" to "2026.12.12", "cookie" to "ENGINE_SECRET"), id)
             val text = report.toString()
             for (value in listOf("SECRET", "PRIVATE_TITLE", "https://", "sourceUrl", "asset", "Authorization")) assertFalse(value, text.contains(value))
+            val failures = report.getJSONArray("failures")
+            assertTrue(failures.getJSONObject(failures.length() - 1).getString("detail").contains("HTTP Error 403: Forbidden"))
+            assertTrue(report.getJSONObject("phone").getJSONObject("network").has("vpn"))
             assertEquals("login_required", report.getJSONArray("jobs").getJSONObject(0).getString("errorCode"))
             val directory = File(context.cacheDir, "diagnostics"); val before = directory.listFiles().orEmpty().map { it.name }.toSet()
             try {
@@ -158,40 +162,24 @@ class FeatureUpgradeDeviceTest {
                 val inputs = if (video) listOf("-f", "lavfi", "-i", "color=c=blue:s=320x180:d=8", "-f", "lavfi", "-i", "sine=frequency=440:duration=8", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac") else listOf("-f", "lavfi", "-i", "sine=frequency=440:duration=8", "-c:a", "aac")
                 native(engine, "libffmpeg.so", listOf("-v", "error", "-y") + inputs + listOf(source.path))
                 storage.publish(id, source, "$id.${source.extension}", if (video) "video/mp4" else "audio/mp4", null)
-                val activity = instrumentation.startActivitySync(Intent(context, PlaybackActivity::class.java).putExtra("id", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as PlaybackActivity
-                try {
+                val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                lateinit var player: LocalPlayer
+                val states = java.util.concurrent.CopyOnWriteArrayList<Map<String, Any>>()
+                fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+                fun wait(message: String, met: () -> Boolean) {
                     val deadline = System.currentTimeMillis() + 10000
-                    while (activity.playbackState() != "playing" && System.currentTimeMillis() < deadline) Thread.sleep(100)
-                    assertEquals("playing", activity.playbackState())
-                    if (video) {
-                        val frameDeadline = System.currentTimeMillis() + 10000
-                        while (!activity.hasRenderedVideo() && System.currentTimeMillis() < frameDeadline) Thread.sleep(50)
-                        assertTrue("Video must display an actual decoded frame", activity.hasRenderedVideo())
-                    }
-                    instrumentation.uiAutomation.takeScreenshot()?.let { screenshot ->
-                        try { File(context.cacheDir, "feature-playback-$video.png").outputStream().use { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) } } finally { screenshot.recycle() }
-                    }
-                    instrumentation.runOnMainSync { instrumentation.callActivityOnPause(activity) }; assertEquals("paused", activity.playbackState())
-                    instrumentation.runOnMainSync { instrumentation.callActivityOnResume(activity) }; assertEquals("playing", activity.playbackState())
-                    var touchX = 0f; var touchY = 0f
-                    instrumentation.runOnMainSync {
-                        val root = activity.window.decorView
-                        fun seek(view: android.view.View): android.widget.SeekBar? = when (view) {
-                            is android.widget.SeekBar -> view
-                            is android.view.ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { seek(view.getChildAt(it)) }
-                            else -> null
-                        }
-                        val bar = seek(root)!!; val point = IntArray(2); bar.getLocationOnScreen(point)
-                        touchX = point[0] + bar.width * .65f; touchY = point[1] + bar.height / 2f
-                    }
-                    val now = android.os.SystemClock.uptimeMillis()
-                    for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
-                        val event = android.view.MotionEvent.obtain(now, now + 50, action, touchX, touchY, 0)
-                        try { event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN; assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
-                    }
-                    Thread.sleep(300)
-                    instrumentation.runOnMainSync { assertTrue("Seek position ${activity.playbackPosition()}, video=$video, touch=$touchX/$touchY", activity.playbackPosition() in 4000..7000) }
-                } finally { instrumentation.runOnMainSync { activity.finish() }; Thread.sleep(200); storage.deleteFile(id) }
+                    while (!met() && System.currentTimeMillis() < deadline) Thread.sleep(50)
+                    assertTrue("$message, video=$video, last=${states.lastOrNull()}", met())
+                }
+                try {
+                    main { player = LocalPlayer(activity, id) { states += it }; activity.addContentView(player.view, android.view.ViewGroup.LayoutParams(-1, -1)) }
+                    wait("Playback must start by itself") { states.lastOrNull()?.get("playing") == true }
+                    assertTrue(states.last()["length"] as Int in 7000..9000)
+                    if (video) wait("Video must display an actual decoded frame") { player.renderedVideo }
+                    main { player.pause() }; assertEquals(false, states.last()["playing"])
+                    main { player.seek(5000) }; wait("Seek must move the position") { player.position in 4500..5500 }
+                    main { player.play() }; wait("Playback must resume") { player.playing }
+                } finally { main { player.release(); activity.finish() }; Thread.sleep(200); storage.deleteFile(id) }
             }
         } finally { dir.deleteRecursively() }
     }
