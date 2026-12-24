@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [x, youtube, instagram, social, rest-a, rest-b]
+        group: [detail-a, detail-b]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

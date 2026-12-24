@@ -841,5 +841,128 @@
    "https://ok.ru/video/1484130554189",
    "https://ok.ru/video/20079905452"
   ]
+ },
+ {
+  "id": "d-linkedin",
+  "group": "detail-a",
+  "service": "LinkedIn",
+  "kind": "영상(형식 정보)",
+  "want": "video",
+  "urls": [
+   "https://www.linkedin.com/posts/the-mathworks_2_what-is-mathworks-cloud-center-activity-7151241570371948544-4Gu7"
+  ]
+ },
+ {
+  "id": "d-telegram",
+  "group": "detail-a",
+  "service": "Telegram",
+  "kind": "영상(형식 정보)",
+  "want": "video",
+  "urls": [
+   "https://t.me/europa_press/613"
+  ]
+ },
+ {
+  "id": "d-kick",
+  "group": "detail-a",
+  "service": "Kick",
+  "kind": "클립(형식 정보)",
+  "want": "video",
+  "urls": [
+   "https://kick.com/spreen/clips/clip_01J8RGZRKHXHXXKJEHGRM932A5"
+  ]
+ },
+ {
+  "id": "d-imgur",
+  "group": "detail-a",
+  "service": "Imgur",
+  "kind": "움직이는 이미지(형식 정보)",
+  "want": "video",
+  "urls": [
+   "https://imgur.com/A61SaA1"
+  ]
+ },
+ {
+  "id": "d-soop",
+  "group": "detail-a",
+  "service": "SOOP",
+  "kind": "다시보기(형식 정보)",
+  "want": "video",
+  "urls": [
+   "https://vod.sooplive.com/PLAYER/STATION/20515605"
+  ]
+ },
+ {
+  "id": "d-x-photo2",
+  "group": "detail-a",
+  "service": "X",
+  "kind": "섞인 글의 /photo/1 링크",
+  "want": "image",
+  "urls": [
+   "https://x.com/carrotsprout_/status/1577924293023133696/photo/1"
+  ]
+ },
+ {
+  "id": "d-x-video2",
+  "group": "detail-a",
+  "service": "X",
+  "kind": "섞인 글의 /video/2 링크",
+  "want": "video",
+  "urls": [
+   "https://x.com/carrotsprout_/status/1577924293023133696/video/2"
+  ]
+ },
+ {
+  "id": "d-x-peek",
+  "group": "detail-a",
+  "service": "X",
+  "kind": "스페이스 /peek 링크",
+  "want": "audio",
+  "urls": [
+   "https://x.com/i/spaces/1OwxWwQOPlNxQ/peek"
+  ]
+ },
+ {
+  "id": "d-yt",
+  "group": "detail-b",
+  "service": "YouTube",
+  "kind": "일반 영상(경고 모두)",
+  "want": "video",
+  "urls": [
+   "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+   "https://www.youtube.com/watch?v=YE7VzlLtp-4"
+  ]
+ },
+ {
+  "id": "d-ig-photo",
+  "group": "detail-b",
+  "service": "Instagram",
+  "kind": "사진 1장(재확인)",
+  "want": "image",
+  "urls": [
+   "https://www.instagram.com/p/BqvsDleB3lV/",
+   "https://www.instagram.com/p/B_2lf3qAd3y/"
+  ],
+  "all": true
+ },
+ {
+  "id": "d-ig-target",
+  "group": "detail-b",
+  "service": "Instagram",
+  "kind": "최근 사진 게시물",
+  "want": "image",
+  "urls": [
+   "https://www.instagram.com/p/C6q-XdvsU5v/"
+  ]
+ },
+ {
+  "id": "d-rumble",
+  "group": "detail-b",
+  "service": "Rumble",
+  "kind": "영상(재확인)",
+  "want": "video",
+  "urls": [
+   "https://rumble.com/embed/v5pv5f"
+  ]
  }
 ]

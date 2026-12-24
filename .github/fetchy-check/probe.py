@@ -200,7 +200,9 @@ def parse(root, platform):
                            'kind': fs[0]['kind'], 'subs': e.get('subtitles') or {}, 'auto': e.get('automatic_captions') or {},
                            'live': e.get('is_live')})
     if not assets:
-        raise Fail('analyze', 'No supported original media formats (extractor returned %s)' % (root.get('extractor_key') or '?'))
+        raw = [{k: f.get(k) for k in ('format_id', 'ext', 'vcodec', 'acodec', 'height', 'protocol')} for e in root.get('entries') or [root] if e for f in e.get('formats') or []]
+        raise Fail('analyze', 'No supported original media formats (extractor returned %s; %d raw formats: %s)' % (
+            root.get('extractor_key') or '?', len(raw), json.dumps(raw[:3])))
     return assets
 
 
@@ -278,6 +280,8 @@ def extract(url, x_post=False, api=''):
         code, out, err, warn = ytdlp(args + [url], 30)
     except Fail as e:
         raise Fail('analyze', f'yt-dlp analysis {e} (the app stops at 30s)')
+    if out.strip() == 'null':
+        raise Fail('analyze', 'the extractor returned nothing: ' + ' | '.join(warn[-2:]))
     if code or not out.strip():
         raise Fail('analyze', err or f'yt-dlp exit {code}: ' + ' | '.join(warn[-2:]))
     return json.loads(out), warn
@@ -310,7 +314,7 @@ def analyze(url, notes):
             notes.append(f'embed: {type(e).__name__} {e}')
     root, warn = extract(url)
     if warn:
-        notes.append(warn[-1][:300])
+        notes.extend(w[:260] for w in warn[:5])
     return url, platform, 'yt-dlp ' + str(root.get('extractor_key') or root.get('extractor')), parse(root, platform)
 
 
