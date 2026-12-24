@@ -2,7 +2,7 @@ name: download-check
 on:
   push:
     branches: [test/download-check]
-    paths: ['.github/fetchy-check/probe.py', '.github/fetchy-check/cases.json']
+    paths: ['.github/fetchy-check/probe.py', '.github/fetchy-check/cases.json', '.github/fetchy-check/cookies.py']
 permissions:
   contents: read
 concurrency:
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [detail-a, detail-b]
+        group: [cookies]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,7 +34,8 @@ jobs:
       - name: Check
         run: |
           export QJS="$RUNNER_TEMP/qjs" LATEST_YTDLP="$RUNNER_TEMP/latest/bin/yt-dlp"
-          python .github/fetchy-check/probe.py ${{ matrix.group }} result-${{ matrix.group }}.json
+          if [ "${{ matrix.group }}" = cookies ]; then python .github/fetchy-check/cookies.py | tee result-cookies.json
+          else python .github/fetchy-check/probe.py ${{ matrix.group }} result-${{ matrix.group }}.json; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
