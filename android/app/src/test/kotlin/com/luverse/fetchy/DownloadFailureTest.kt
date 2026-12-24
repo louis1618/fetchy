@@ -26,6 +26,8 @@ class DownloadFailureTest {
             assertEquals(message, expected, failure)
             assertFalse(failure.message.contains("SECRET")); assertFalse(failure.help.contains("SECRET")); assertFalse(failure.message.contains("https://"))
         }
+        assertEquals(FailureKind.NETWORK, FailureKind.from(java.net.ConnectException("Failed to connect to www.instagram.com/2a03::1:443")))
+        assertEquals(FailureKind.NETWORK, FailureKind.from(IOException("analysis", java.net.UnknownHostException("Unable to resolve host"))))
         assertEquals(FailureKind.STORAGE, FailureKind.from(SecurityException("sensitive path")))
         assertEquals(FailureKind.CANCELED, FailureKind.from(IOException("Download canceled")))
     }

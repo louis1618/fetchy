@@ -1402,7 +1402,9 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             require(!key.contains('\r') && !key.contains('\n') && !value.contains('\r') && !value.contains('\n')) { "Invalid media headers" }
             if (key.lowercase() !in setOf("host", "content-length", "connection")) headers[key] = value
         }
-        for (hop in 0..5) {
+        var retried = false
+        var hop = 0
+        while (hop <= 5) {
             checkCanceled(a)
             val conn = uri.toURL().openConnection() as HttpURLConnection
             conn.instanceFollowRedirects = false; conn.connectTimeout = timeoutMs; conn.readTimeout = timeoutMs
@@ -1418,8 +1420,16 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 }
                 if (originalInstagram(raw) != null && originalInstagram(next.toString()) == null) throw IOException("Instagram redirect is not an original image")
                 uri = next
-            } catch (e: Exception) { conn.disconnect(); throw e }
+            } catch (e: Exception) {
+                conn.disconnect()
+                // Phones often lose the first attempt while switching networks or between IPv6 and IPv4.
+                if (retried || (e !is java.net.ConnectException && e !is java.net.NoRouteToHostException)) throw e
+                retried = true
+                checkCanceled(a); Thread.sleep(300)
+                continue
+            }
             conn.disconnect()
+            hop++
         }
         throw IOException("Too many media redirects")
     }

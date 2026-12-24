@@ -37,7 +37,8 @@ internal enum class FailureKind(val code: String, val message: String, val help:
                 has("429|too many requests|rate.limit|요청을 일시") -> LIMIT
                 has("media analysis timed out") -> SLOW
                 has("local and private network") -> PRIVATE
-                has("timed? ?out|timeout|connection|network|temporary|http error 5[0-9]{2}|네트워크") -> NETWORK
+                generateSequence(error) { it.cause }.take(4).any { it is java.net.SocketException || it is java.net.UnknownHostException || it is javax.net.ssl.SSLException } ||
+                    has("timed? ?out|timeout|connection|failed to connect|resolve host|unreachable|unexpected end of stream|network|temporary|http error 5[0-9]{2}|네트워크") -> NETWORK
                 has("members.only|membership|premium.only|subscriber.only|join this channel|purchase|이용 권한") -> MEMBERSHIP
                 has("age.restrict|confirm your age|verify your age|연령 확인") -> AGE
                 has("drm|encrypted media|보호된 미디어") -> DRM
