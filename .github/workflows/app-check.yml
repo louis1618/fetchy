@@ -68,7 +68,12 @@ jobs:
           (sudo apt-get update -q && sudo apt-get install -yq ffmpeg) >/dev/null &
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           IMG="system-images;android-${{ matrix.api }};google_apis;x86_64"
-          yes 2>/dev/null | sdkmanager --install emulator platform-tools "$IMG" >/dev/null || true
+          # This download sometimes breaks off or never ends.
+          for i in 1 2 3; do
+            yes 2>/dev/null | timeout -k 5 240 sdkmanager --install emulator platform-tools "$IMG" >/dev/null || true
+            [ -f "$ANDROID_HOME/$(echo "$IMG" | tr ';' '/')/system.img" ] && break
+            rm -rf "$ANDROID_HOME/$(echo "$IMG" | tr ';' '/')" "$ANDROID_HOME/.temp"
+          done
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n t -k "$IMG" -d pixel_6 --force
           echo "disk.dataPartition.size=6G" >> "$ANDROID_AVD_HOME/t.avd/config.ini"
