@@ -172,12 +172,15 @@ class RedditIE(BaseRedditIE, plugin_name='fetchy-post-photos'):
         # The embed is one quick page and still answers where Reddit refuses its API to visitors.
         if not self._get_cookies('https://www.reddit.com/').get('reddit_session') and (post := self._embed(url)):
             return post
-        super()._real_initialize()
         self._fetchy_post = None
         try:
+            super()._real_initialize()
             info = super()._real_extract(url)
         except ExtractorError:
             if not self._photos():
+                if self._refused:
+                    # Not a private post: Reddit turned this network away before looking at it.
+                    raise ExtractorError('Reddit wants to confirm you are not a bot', expected=True)
                 raise
             info = None
         photos = self._photos()
@@ -189,12 +192,16 @@ class RedditIE(BaseRedditIE, plugin_name='fetchy-post-photos'):
             photos.extend(info.get('entries') or [])
         return self.playlist_result(photos, self._fetchy_post['id'], self._fetchy_post.get('title'))
 
+    _refused = False
+
     def _embed(self, url):
         slug, post_id = self._match_valid_url(url).group('slug', 'id')
         # Any community name finds the post, but one has to be there.
         slug = slug if '/comments/' in slug else f'r/reddit/{slug}'
         for _ in range(2):
-            page = self._download_webpage(f'https://embed.reddit.com/{slug}/', post_id, fatal=False) or ''
+            page, response = self._download_webpage_handle(
+                f'https://embed.reddit.com/{slug}/', post_id, fatal=False, expected_status=403) or ('', None)
+            self._refused = bool(response) and response.status == 403
             if '<h1' in page:
                 break
         title = unescapeHTML(self._search_regex(
