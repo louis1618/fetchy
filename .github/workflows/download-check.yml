@@ -1,0 +1,42 @@
+name: download-check
+on:
+  push:
+    branches: [test/download-check]
+permissions:
+  contents: read
+concurrency:
+  group: download-check
+  cancel-in-progress: true
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [x, youtube, instagram, social, rest-a, rest-b]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Tools
+        run: |
+          sudo apt-get update -q >/dev/null && sudo apt-get install -yq ffmpeg >/dev/null
+          curl -fsSL -o "$RUNNER_TEMP/qjs" https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-linux-x86_64
+          chmod +x "$RUNNER_TEMP/qjs"
+          # Newest engine, only as a second opinion on links the bundled one cannot open.
+          python -m venv "$RUNNER_TEMP/latest"
+          "$RUNNER_TEMP/latest/bin/pip" install -q --pre 'yt-dlp[default,curl-cffi]'
+          python android/app/src/main/assets/yt-dlp --version
+          "$RUNNER_TEMP/latest/bin/yt-dlp" --version
+      - name: Check
+        run: |
+          export QJS="$RUNNER_TEMP/qjs" LATEST_YTDLP="$RUNNER_TEMP/latest/bin/yt-dlp"
+          python .github/fetchy-check/probe.py ${{ matrix.group }} result-${{ matrix.group }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.group }}
+          path: result-${{ matrix.group }}.json
+          retention-days: 14
