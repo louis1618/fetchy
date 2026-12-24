@@ -389,3 +389,17 @@ Instagram 임베드 숫자 PK를 yt-dlp shortcode로 비교해야 하는 ID 불�
 설정의 **파일 날짜 → 현재 저장 시각 / 플랫폼 게시 시각**은 새로 등록한 작업의 파일 수정 시각·날짜 파일명·상세 날짜에 적용합니다. 게시 시각이 없으면 현재 시각과 안내를 저장합니다. 원본 촬영 메타데이터는 유지합니다. 이 기기는 네 가지 로컬 저장 사례 모두 실제 파일 시각 변경은 허용했지만 MediaStore 날짜 갱신은 거부했습니다(galleryDateApplied=false). 갤러리가 촬영일이나 별도 인덱스로 정렬하면 표시 날짜가 달라질 수 있습니다.
 
 다른 플랫폼의 비공개 계정, Android 16 실기기, x86_64 실행은 이번에 검증하지 않았습니다. 로그인은 원본을 볼 권한을 대신하지 않습니다. [결과 요약](test-results/x-auth-dates/summary.json), [코드·날짜 동작](storage-cookies.md#109-x-인증과-파일-날짜), [ARM64 APK](https://github.com/louis1618/fetchy/releases/download/v1.0.9/Fetchy-arm64.apk), [x86_64 APK](https://github.com/louis1618/fetchy/releases/download/v1.0.9/Fetchy-x86_64.apk).
+
+## 1.0.11 인앱 브라우저·UI 개편 배포 검증
+
+배포 대상은 [`37fd291`](https://github.com/louis1618/fetchy/commit/37fd291dfc0524287d592511e97e4d802b4e461c)입니다. [GitHub 릴리스](https://github.com/louis1618/fetchy/releases/tag/v1.0.11)에서 ABI별 APK와 `SHA256SUMS.txt`를 제공합니다.
+
+| 항목 | 결과 |
+| --- | --- |
+| Flutter | 정적 분석 통과, 위젯 테스트 49개 통과 |
+| Android JVM | 기존 테스트 결과에서 34개 통과 확인 |
+| APK | ARM64 `2012`, x86_64 `4012`, 버전 이름 `1.0.11`, 패키지 `com.luverse.fetchy`, 최소 API 24 |
+| 서명·번들 | 두 APK의 서명이 `1.0.9`와 일치. yt-dlp, 추출 확장, 플랫폼 마크, 라이선스, 교체 FFmpeg 번들이 빌드 입력과 일치 |
+| 정렬·무결성 | `zipalign` 검증, 네이티브 ELF 520개 16KiB 이상 정렬, APK별 SHA-256 검증 |
+
+이번 배포에서는 기기 설치·실행을 검증하지 않았습니다.
