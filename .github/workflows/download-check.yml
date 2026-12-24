@@ -2,10 +2,11 @@ name: download-check
 on:
   push:
     branches: [test/download-check]
+    paths: ['.github/fetchy-check/probe.py', '.github/fetchy-check/cases.json']
 permissions:
   contents: read
 concurrency:
-  group: download-check
+  group: download-check-engine
   cancel-in-progress: true
 jobs:
   engine:
