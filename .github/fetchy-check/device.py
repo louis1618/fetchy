@@ -26,7 +26,8 @@ SETS = {
           ('x-gif', 'https://x.com/GrimboGrim/status/1839019491835129889'), ('x-mixed-video2', 'https://x.com/carrotsprout_/status/1577924293023133696/video/2')],
     'instagram': [('ig-reel', 'https://www.instagram.com/reel/DaupWjVARQ_/'), ('ig-photo', 'https://www.instagram.com/p/BoHk1haB5tM/'),
                   ('ig-share', 'https://www.instagram.com/share/reel/BARSSL4rTu')],
-    'engine': [('youtube-video', 'https://www.youtube.com/watch?v=jNQXAC9IVRw'), ('streamable', 'https://streamable.com/dnd1')],
+    'engine': [('youtube-video', 'https://www.youtube.com/watch?v=jNQXAC9IVRw'), ('youtube-long', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
+               ('youtube-short', 'https://www.youtube.com/shorts/tPEE9ZwTmy0'), ('streamable', 'https://streamable.com/dnd1')],
     'basic': [
         ('direct-video', W3 + 'mov_bbb.mp4'),
         ('direct-image', W3 + 'pic_trulli.jpg'),

@@ -71,7 +71,7 @@ See [ui-redesign.md](ui-redesign.md). Flutter presentation is split across `lib/
 - X 영상 원본은 HTTPS `video.twimg.com` MP4, 사진은 `pbs.twimg.com/media/`만 허용합니다. HLS·외부 URL·미리보기는 원본으로 선택하지 않습니다. `/vid/가로x세로/`와 `/vid/avc1/가로x세로/`를 읽어 실제 화질을 분류합니다. 영상 화질 ID는 CDN 경로로, 자산 ID는 게시물·미디어 ID로 고정합니다. URL 만료 재분석에서도 같은 선택이 있어야 이어서 처리하며 원래 선택 객체에 검증 메타데이터를 반영합니다. `/video/N`, `/photo/N`, `/i/web/status/`도 처리합니다.
 - 영상에서 선택한 M4A/MP3/Opus는 기존 직접 다운로드·FFmpeg 오디오 추출 경로를 사용합니다. GIF에는 오디오 출력을 만들지 않습니다. yt-dlp syndication 분석에서 고른 형식은 다운로드에도 같은 옵션과 익명 모드를 보존합니다.
 - 공유 진입 시 설정 스냅샷과 분석을 병렬 요청하되, 저장된 화질 설정을 적용한 뒤 기본 선택을 결정합니다. 엔진 버전 조회는 분석 대기열을 점유하지 않습니다. Activity 종료/새 분석 시 이전 작업을 취소하며 아직 실행하지 않은 예약도 정리합니다.
-- 성공한 분석은 Room `analysisCache`에 최대 8개·응답당 512KiB·2분 보관합니다. 정규화한 URL·암호화 쿠키 파일 수정 상태·전체 화질 분석 여부를 키로 사용하며 쿠키 내용은 키에 넣지 않습니다. 앱 프로세스 재시작 후에도 재사용하고 캐시 정리 설정에서 삭제합니다. 만료 CDN URL을 새로 고칠 때는 캐시를 우회합니다.
+- 성공한 분석은 Room `analysisCache`에 최대 8개·응답당 512KiB·10분 보관합니다. 정규화한 URL·암호화 쿠키 파일 수정 상태·전체 화질 분석 여부를 키로 사용하며 쿠키 내용은 키에 넣지 않습니다. 앱 프로세스 재시작 후에도 재사용하고 캐시 정리 설정에서 삭제합니다. 만료 CDN URL을 새로 고칠 때는 캐시를 우회합니다.
 - 분석은 요청별 socket timeout 8초, 재시도 1회, 추출기 재시도 0회, yt-dlp 실행당 90초 제한(실기기 첫 분석이 약 20초라 30초에서 늘림, 초과 시 `analysis_timeout`)을 적용합니다. X 보조 API에는 5초 연결/읽기 제한과 1MiB 응답 제한이 있습니다. 파일 전송의 기존 20초/3회 정책은 유지합니다. 일시 네트워크·삭제/미제공·원본 형식 없음·실제 로그인 제한을 구분해 표시합니다.
 
 외부 보조 API가 공개 미디어를 반환하지 못하면 로그인·삭제·지역/플랫폼 제한이 남을 수 있습니다. 다른 플랫폼의 분석은 기존 로컬 엔진을 사용합니다.
@@ -89,8 +89,8 @@ See [ui-redesign.md](ui-redesign.md). Flutter presentation is split across `lib/
 | 위치/레코드 | 범위·수명 |
 | --- | --- |
 | Room `previewCache` | 공개 제목/썸네일, 최대 32개·10분 |
-| Room `analysisCache` | 실제 자산·형식, 최대 8개·결과당 512KiB·2분 |
-| `noBackupFilesDir/resolved-media` | yt-dlp 해석 결과, 최대 8개·각 2MiB·2분. 쿠키/인증 헤더 제거, 소스·자산·포맷·쿠키 수정 상태 검증 |
+| Room `analysisCache` | 실제 자산·형식, 최대 8개·결과당 512KiB·10분 |
+| `noBackupFilesDir/resolved-media` | yt-dlp 해석 결과, 최대 8개·각 2MiB·1시간(만료된 주소는 다운로드 때 다시 해석). 쿠키/인증 헤더 제거, 소스·자산·포맷·쿠키 수정 상태 검증 |
 | `noBackupFilesDir/extractor-cache` | 공통 플레이어/EJS 처리. 요청 시작 시 32MiB·7일 기준 정리 |
 | `noBackupFilesDir/youtubedl-android/yt-dlp/fetchy-modules` | 동일 APK 번들의 설치 코드와 Python 컴파일 결과. 번들/설치 버전 변경 시 재설치 |
 
@@ -98,8 +98,11 @@ URL 별칭은 YouTube 단일 영상, Instagram 동일 shortcode, X 동일 게시
 
 ### 파일 전송
 
-- `httpSource`는 안전한 HTTP 형식에만 직접 전송을 연결합니다. 별도 인증 헤더가 필요한 형식, manifest·fragment 전송은 기존 엔진을 사용합니다. YouTube·TikTok은 각각 GVS 요청 규칙/익명 세션 때문에 기존 yt-dlp 전송을 사용합니다. TikTok은 해석 JSON을 전송에 재사용하지 않습니다.
-- `downloadSources`는 선택한 영상·음성 URL을 `work/<job>/streams/0,1`에 저장하고 FFmpeg로 그대로 병합합니다. 기존 Range·ETag 검증을 재사용하고, 일시정지 시 부분 파일을 남겨 다음 Engine에서도 재개합니다. 이어받기 설정이 꺼져 있으면 스트림 임시 폴더도 지웁니다.
+- `httpSource`는 안전한 HTTP 형식에만 직접 전송을 연결합니다. 별도 인증 헤더가 필요한 형식, manifest·fragment 전송은 기존 엔진을 사용합니다. YouTube는 긴 단일 요청을 재생 속도로 제한하므로 크기를 아는 형식만 `ranged`로 4MiB씩 4개를 동시에 받습니다. TikTok은 익명 세션 때문에 기존 yt-dlp 전송을 사용합니다. TikTok은 해석 JSON을 전송에 재사용하지 않습니다.
+- `WarmEngine`은 Python 시작과 yt-dlp 읽기를 끝낸 프로세스 하나를 미리 대기시킵니다. 요청 하나를 처리하고 끝나므로 링크 사이에 상태를 공유하지 않으며, 3분 동안 쓰지 않으면 종료합니다. 대기 프로세스가 없거나 시작에 실패하면 기존 방식으로 실행합니다.
+- YouTube 단일 영상은 JavaScript 해석이 필요 없는 `visionos` 클라이언트만 먼저 요청합니다(`player_skip=js`, 쿠키 없음). 비공개·연령 제한·봇 확인·생방송 등으로 실패하면 기존 전체 분석을 실행합니다.
+- Instagram 게시물은 공개 임베드를 먼저 읽습니다. 사진은 임베드 원본으로 끝내고, 영상은 전체 화질 확인을 최대 2.5초까지 기다립니다. 그때까지 끝나지 않으면 임베드로 화면을 먼저 열고 `automatic` 형식이 다운로드 때 확인 결과를 사용합니다.
+- `downloadSources`는 선택한 영상·음성 URL을 `work/<job>/streams/0,1`에 저장하고 FFmpeg로 저장할 컨테이너에 바로 병합합니다(담을 수 없으면 MKV로 병합 후 변환). 기존 Range·ETag 검증을 재사용하고, 일시정지 시 부분 파일을 남겨 다음 Engine에서도 재개합니다. 이어받기 설정이 꺼져 있으면 스트림 임시 폴더도 지웁니다.
 - `resolvedInfo` 토큰으로 비공개 해석 JSON을 가져와 `--load-info-json` 전송을 시도합니다. 만료·접근 거부 시 원래 소스와 정확한 자산/포맷을 이용하는 기존 경로로 돌아갑니다. 작업 폴더의 임시 JSON은 종료 시 삭제합니다. 실제 형식이 없으면 임의 화질로 대체하지 않습니다.
 - HTTP 원본이 있는 같은 해상도는 기본 선택에서 우선하지만 사용자가 고른 형식은 유지합니다. 엔진 fragment 동시 전송은 3개입니다. 전체 동시 다운로드 수 설정은 유지합니다.
 - Runtime의 진행 기록은 같은 단계에서 250ms마다 Room에 반영합니다. 단계 전환·최종 상태는 즉시 기록합니다. 부분 파일 복구는 실제 파일·ETag 기준이므로 DB의 바이트 숫자에 의존하지 않습니다.

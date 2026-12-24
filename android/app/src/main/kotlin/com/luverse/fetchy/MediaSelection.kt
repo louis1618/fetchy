@@ -9,6 +9,14 @@ internal fun automaticVideoSort(quality: Int): String {
     return if (quality == 0) "res" else "res:$quality"
 }
 
+/** Index of the best (height, bitrate) within the quality setting; the smallest one when all exceed it. */
+internal fun automaticVideo(formats: List<Pair<Int, Long>>, quality: Int): Int? {
+    automaticVideoSelector(quality)
+    val within = formats.indices.filter { quality == 0 || formats[it].first <= quality }
+    if (within.isEmpty()) return formats.indices.minWithOrNull(compareBy({ formats[it].first }, { -formats[it].second }))
+    return within.maxWithOrNull(compareBy({ formats[it].first }, { formats[it].second }))
+}
+
 /** Same PK encoding as the pinned Instagram extractor; its IDs are shortcodes, not decimal PKs. */
 internal fun instagramExtractorId(mediaId: String): String {
     val numeric = mediaId.substringBefore('_')

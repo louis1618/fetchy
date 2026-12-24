@@ -331,6 +331,7 @@ class FetchyRuntime private constructor(val context: Context) {
             wakeLock.acquire(6 * 60 * 60 * 1000L)
             var progressAt = 0L
             var progressStage = ""
+            val startedAt = SystemClock.elapsedRealtime()
             val output = engine.download(original, work) { stage, progress, bytes, total ->
                 val now = SystemClock.elapsedRealtime()
                 // HTTP emits for every 64 KiB. Persist at UI cadence instead of committing
@@ -365,7 +366,9 @@ class FetchyRuntime private constructor(val context: Context) {
                     "date_title" -> "${java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date(job.getLong("mediaDate")))}_$title"
                     else -> "${title}_$stableId"
                 }
+                val downloadedAt = SystemClock.elapsedRealtime()
                 val file = storage.publish(id, output, "$base.${output.extension}", engine.mime(output, job.getString("kind")), job.optString("folderId").takeIf { it.isNotBlank() })
+                Log.i("FetchyDownload", "saved platform=${job.optString("platform")} bytes=${output.length()} downloadMs=${downloadedAt - startedAt} publishMs=${SystemClock.elapsedRealtime() - downloadedAt}")
                 if (file.optBoolean("dateApplied", true).not() && settings.optString("fileDate") == "source") {
                     val warnings = job.optJSONArray("warnings") ?: JSONArray().also { job.put("warnings", it) }
                     warnings.put("저장소에서 파일 날짜를 변경하지 못했습니다. 앱에는 선택한 날짜를 보관합니다.")

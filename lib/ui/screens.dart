@@ -62,7 +62,7 @@ extension _FetchyScreens on _FetchyAppState {
                           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
                           child: analysis != null
                               ? selectionBody(context)
-                              : busy || preview != null
+                              : busy || preview != null || analysisError != null
                               ? previewBody(context, compact: true)
                               : Column(
                                   children: [
@@ -93,7 +93,12 @@ extension _FetchyScreens on _FetchyAppState {
     if (browserStart != null) return browserShell(context);
     if (!loading && settings['onboarded'] == false) return welcome(context);
     final current = folders.where((f) => f['id'] == browseFolder).firstOrNull;
-    final detail = (analysis != null || preview != null || busy) && tab == 0;
+    final detail =
+        (analysis != null ||
+            preview != null ||
+            analysisError != null ||
+            busy) &&
+        tab == 0;
     final nested = tab == 1 && browseFolder.isNotEmpty;
     final settingsDetail = tab == 2 && settingsSection != null;
     final title = detail
@@ -280,12 +285,17 @@ extension _FetchyScreens on _FetchyAppState {
   }
 
   void navigateBack() => redraw(() {
-    if ((analysis != null || preview != null || busy) && tab == 0) {
+    if ((analysis != null ||
+            preview != null ||
+            analysisError != null ||
+            busy) &&
+        tab == 0) {
       analysisEpoch++;
       analysisWaitTimer?.cancel();
       unawaited(invoke('cancelAnalysis'));
       analysis = null;
       preview = null;
+      analysisError = null;
       busy = false;
       selected.clear();
     } else if (tab == 1 && browseFolder.isNotEmpty) {

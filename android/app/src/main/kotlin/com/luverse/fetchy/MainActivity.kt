@@ -37,6 +37,7 @@ open class MainActivity : FlutterActivity() {
     }
     override fun onResume() {
         super.onResume()
+        FetchyRuntime.get(this).engine.warmUp()
         if (::runtime.isInitialized) runtime.io.execute {
             runtime.emit()
             if (runtime.hasPending()) runOnUiThread {
