@@ -255,11 +255,15 @@ def copied():
         time.sleep(1)
         sh("input text 'https://x.com/carrotsprout_/status/1577924293023133696'")
         time.sleep(1)
-        sh('input keycombination 113 29')
-        sh('input keycombination 113 31')
-        time.sleep(1)
+        # Hardware shortcuts do not reach this field, so use its own menu: hold, select all, copy.
+        if b := wait_for('x.com/carrotsprout_', limit=10):
+            sh(f"input swipe {b['x']} {b['y']} {b['x']} {b['y']} 900")
+        for words in (('Select all', '전체 선택', '모두 선택'), ('Copy', '복사')):
+            if b := wait_for(*words, limit=10):
+                print('CLIP tap', b['text'], flush=True)
+                tap(b)
+                time.sleep(1)
         step('copying')
-    print('CLIP', re.sub(r'\s+', ' ', sh('dumpsys clipboard | head -20'))[:400], flush=True)
     sh('am force-stop ' + PKG)
     sh(f'am start -W -n {PKG}/.MainActivity')
     print('COPIED ' + json.dumps({'offered': wait_for('방금 복사한', limit=20) is not None}), flush=True)
