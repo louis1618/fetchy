@@ -1,1 +1,5 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#FFFFFF" android:pathData="M11,3h2v10l4,-4 1.4,1.4L12,17 5.6,10.4 7,9l4,4zM4,18h16v3H4z"/></vector>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="100" android:viewportHeight="100">
+    <group android:pivotX="50" android:pivotY="45.5" android:scaleX="1.25" android:scaleY="1.25" android:translateY="4.5">
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd" android:pathData="M50,12c18,22 28,35 28,51a28,28 0,0 1,-56 0c0,-16 10,-29 28,-51zM42,48v28l24,-14z"/>
+    </group>
+</vector>

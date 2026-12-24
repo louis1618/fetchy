@@ -9,20 +9,21 @@ import java.util.UUID
 internal class LoginChecks(private val vault: CookieVault, private val store: Store, private val engine: Engine) {
     fun states(savedCookies: List<JSONObject> = vault.list()): List<JSONObject> {
         val saved = savedCookies.associateBy { it.getString("platform") }
-        val revision = vault.revision()
         return CookieVault.supportedPlatforms().map { platform ->
             val cached = store.get("loginChecks", platform)
             when {
                 saved[platform] == null -> status(platform, "none")
                 saved[platform]?.optInt("activeCount") == 0 -> status(platform, "expired")
-                cached?.optString("revision") == revision && System.currentTimeMillis() - cached.optLong("checkedAt") < 300000 -> cached
+                // A clear answer holds until the sign-in changes or a post asks for it again.
+                cached?.optString("revision") == vault.revision(platform) && (cached.optString("state") in setOf("valid", "invalid") ||
+                    System.currentTimeMillis() - cached.optLong("checkedAt") < 300000) -> cached
                 else -> status(platform, "unchecked")
             }
         }
     }
     fun check(platform: String): JSONObject {
         require(platform in CookieVault.supportedPlatforms())
-        val revision = vault.revision()
+        val revision = vault.revision(platform)
         val exists = vault.list().any { it.getString("platform") == platform }
         val file = vault.temporary(platform, UUID.randomUUID().toString())
         val result = try {
@@ -77,6 +78,21 @@ internal class LoginChecks(private val vault: CookieVault, private val store: St
         } catch (_: Exception) { status(platform, "unknown") }
         finally { file?.delete() }
         return save(result, revision)
+    }
+    /** Keeps the sign-in that the in-app page just made, unless the site says it is not one. */
+    fun keepBrowserLogin(platform: String, asked: Boolean): Boolean {
+        val marker = sessionMarker(platform, CookieVault.browserCookies(platform))
+        if (marker == "") return false
+        return runCatching {
+            vault.replaceFromWebView(platform) {
+                when (check(platform).optString("state")) {
+                    "valid" -> true
+                    "invalid", "expired", "none" -> false
+                    // The site did not answer clearly: its session cookie, or the person, has to vouch for it.
+                    else -> marker != null || asked
+                }
+            }
+        }.getOrDefault(false)
     }
     private fun save(result: JSONObject, revision: String): JSONObject {
         result.put("revision", revision); store.put("loginChecks", result); return result

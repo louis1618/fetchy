@@ -831,7 +831,9 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 val videos = variants.map { (url, variant) ->
                     val size = Regex("/vid/(?:[A-Za-z0-9_-]+/)?(\\d+)x(\\d+)/").find(URI(url).path)
                     val width = size?.groupValues?.get(1)?.toIntOrNull() ?: item.optInt("width")
-                    val height = size?.groupValues?.get(2)?.toIntOrNull() ?: item.optInt("height")
+                    val tall = size?.groupValues?.get(2)?.toIntOrNull() ?: item.optInt("height")
+                    // "1080p" names the shorter side, also for portrait videos.
+                    val height = if (width > 0 && tall > 0) minOf(width, tall) else tall
                     format("mp4-${shortHash(URI(url).path)}", if (height > 0) "${height}p" else "Original", "mp4", "video", height, 0, false)
                         .put("width", width).put("bitrate", variant.optLong("bitrate")).put("directUrl", url)
                 }.sortedWith(compareByDescending<JSONObject> { it.optInt("height") }.thenByDescending { it.optLong("bitrate") })

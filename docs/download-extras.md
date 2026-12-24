@@ -34,7 +34,7 @@
 
 - [Engine](../android/app/src/main/kotlin/com/luverse/fetchy/Engine.kt)의 `attachExtras/subtitleSource`는 실제 `subtitles/automatic_captions` 언어를 분석합니다. VTT/SRT/ASS/SSA 원본을 처리하며 live chat은 제외합니다.
 - Flutter 자산에는 언어·이름·자동 여부·불투명 토큰만 전달합니다. 실제 자막 URL·공개 요청 헤더는 `noBackupFilesDir/subtitle-sources`에 원자적으로 저장합니다. 자산·원본 해시·쿠키 수정 상태·1시간 수명을 검사합니다.
-- [선택 시트](../lib/ui/download_extras.dart): 선택한 자산에 공통으로 제공되는 언어와 SRT/VTT를 고릅니다. `enqueue.subtitle = {language, automatic, format}`.
+- [선택 시트](../lib/ui/settings.dart): 선택한 자산에 공통으로 제공되는 언어와 SRT/VTT를 고릅니다. `enqueue.subtitle = {language, automatic, format}`.
 - [MediaExtras](../android/app/src/main/kotlin/com/luverse/fetchy/MediaExtras.kt): 미디어 처리 후 선택 자막만 요청 → 크기 제한 8MiB → FFmpeg 변환 → HTML/JSON·타임스탬프 검증 → 작업 `sidecars`.
 - 만료 URL은 같은 자산·언어·자동 여부로 재분석합니다. 다른 언어로 대체하지 않습니다. 별도 인증 헤더가 필요한 자막 원본은 저장하지 못할 수 있습니다.
 - [Runtime](../android/app/src/main/kotlin/com/luverse/fetchy/Runtime.kt)와 [Storage](../android/app/src/main/kotlin/com/luverse/fetchy/Storage.kt)가 실제 미디어와 같은 폴더·루트에 별도 파일로 게시합니다. 안정된 파일 ID는 `작업ID-sub-언어`이며 `subtitleFor/language/automatic`을 저널에도 저장합니다.
@@ -42,20 +42,20 @@
 
 ## 오디오 태그·커버
 
-- 분석 자산의 실제 `track/artist/album/creator`를 보존합니다. [오디오 정보 시트](../lib/ui/download_extras.dart)에서 제목·아티스트·앨범을 수정하고 오디오 작업에만 `audioTags`를 전달합니다.
+- 분석 자산의 실제 `track/artist/album/creator`를 보존합니다. [오디오 정보 시트](../lib/ui/receive.dart)에서 제목·아티스트·앨범을 수정하고 오디오 작업에만 `audioTags`를 전달합니다.
 - [MediaExtras](../android/app/src/main/kotlin/com/luverse/fetchy/MediaExtras.kt)의 `audio/writeAudio`: 기존 변환 후 스트림 복사로 태그를 기록합니다. MP3/M4A는 attached picture, Opus는 `METADATA_BLOCK_PICTURE`를 사용합니다.
 - 커버는 HTTPS 썸네일만 최대 8MiB 요청하고 디코드 크기·JPEG 64KiB 제한을 적용합니다. 커버 요청 실패는 태그와 오디오를 보존합니다. 메타데이터 처리 실패도 원본 오디오와 경고를 보존합니다.
 - 설정 `audioMetadata/audioCover`는 기본 true이며 기존 설정을 덮어쓰지 않습니다. 두 설정은 독립적으로 적용되어 태그를 끄고 커버만 저장할 수도 있습니다. 최종 ffprobe의 실제 제목·아티스트·앨범을 파일 상세에 기록합니다. 커버 스트림은 실제 동영상으로 간주하지 않습니다.
 
 ## 앱 내 재생
 
-- [PlaybackActivity](../android/app/src/main/kotlin/com/luverse/fetchy/PlaybackActivity.kt): 앱 파일 ID → Room에 기록된 로컬 `content://` URI → Android `MediaPlayer`.
-- 파일 상세의 재생 버튼 또는 파일 메뉴 `앱에서 재생`으로 진입합니다. 재생/일시정지/탐색, 영상 비율 보존, 오디오 커버, 음성 포커스, 화면 종료·회전 상태와 리소스 해제를 처리합니다.
-- Activity는 외부에 공개하지 않습니다. 네트워크 URL 재생·배경 오디오 서비스는 없습니다. 기기 디코더에서 지원되지 않는 형식은 기존 시스템 앱 열기를 사용합니다.
+- [PlayerView](../android/app/src/main/kotlin/com/luverse/fetchy/PlayerView.kt): 앱 파일 ID → Room에 기록된 로컬 `content://` URI → Android `MediaPlayer`. 재생 화면은 [viewer.dart](../lib/ui/viewer.dart)가 그리고, 영상만 플랫폼 뷰로 표시합니다.
+- 보관함에서 영상이나 오디오를 누르면 바로 재생합니다. 재생/일시정지/탐색, 영상 비율 보존, 음성 포커스, 이어폰 분리와 리소스 해제를 처리합니다.
+- 네트워크 URL 재생·배경 오디오 서비스는 없습니다. 기기 디코더에서 지원되지 않는 형식은 다른 앱으로 엽니다.
 
 ## 기존 자료의 저장 위치 이전
 
-- [변경 시트](../lib/ui/download_extras.dart): 새 다운로드부터 적용 또는 기존 파일도 이전 → `chooseRoot(migrate)` → SAF 승인 → `Storage.prepareMigration`.
+- [변경 시트](../lib/ui/settings.dart): 새 다운로드부터 적용 또는 기존 파일도 이전 → `chooseRoot(migrate)` → SAF 승인 → `Storage.prepareMigration`.
 - 현재 루트의 기록된 최상위 폴더와 그 안의 실제 내용, 루트 직속 등록 파일을 대상으로 합니다. 다른 과거 루트와 등록되지 않은 루트 직속 자료는 남습니다.
 - 진행 중 다운로드·다른 미완료 파일 작업, 원본 내부 목적지를 제한합니다. 기존 `transfer/finishMove/copyTree/fingerprint`를 사용하며 같은 이름은 새 이름으로 보존합니다. 검증 성공 후 원본을 삭제합니다.
 - `folderOps/storage-migration`의 항목별 `done`과 개별 이동 저널을 저장합니다. Runtime이 기존 백그라운드 실행기·알림·wake lock으로 실행하며 OS 중지 시 대기, 오류 시 실패 상태·해결 안내·재시도를 제공합니다.

@@ -133,7 +133,7 @@ class FetchyRuntime private constructor(val context: Context) {
         }, 350, TimeUnit.MILLISECONDS)
     }
 
-    @Synchronized fun enqueue(args: JSONObject) {
+    @Synchronized fun enqueue(args: JSONObject): List<String> {
         check(storage.migration() == null) { "Storage migration is pending" }
         storage.ensureRoot()
         val videoFormat = args.optString("videoFormat", store.settings().optString("videoFormat", "mp4"))
@@ -176,6 +176,16 @@ class FetchyRuntime private constructor(val context: Context) {
         }
         store.putMany("jobs", planned)
         emit()
+        return planned.map { it.getString("id") }
+    }
+
+    /** A post that asks for a sign-in may mean that the saved one has run out. */
+    internal fun recheckLogin(url: String, failure: FailureKind) {
+        if (failure != FailureKind.AUTH) return
+        val platform = runCatching { CookieVault.platformForUrl(url) }.getOrNull() ?: return
+        authChecks.execute {
+            if (runCatching { cookies.list().any { it.getString("platform") == platform } && loginChecks.check(platform).length() > 0 }.getOrDefault(false)) emit()
+        }
     }
 
     @Synchronized fun command(id: String, action: String) {
@@ -267,8 +277,8 @@ class FetchyRuntime private constructor(val context: Context) {
         val count = active.size
         val migration = storage.migration()
         return notificationBuilder(context, "downloads").setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(if (migration != null) "Fetchy · 저장 위치 이전" else "Fetchy · 다운로드 ${count}개 진행 중")
-            .setContentText(if (migration != null) "${migration.optInt("done")} / ${migration.optInt("total")}개 처리" else if (count == 0) "네트워크 또는 재시도 대기 중" else "알림을 눌러 진행 상황을 확인하세요")
+            .setContentTitle(if (migration != null) "Fetchy · 저장 위치 이전" else "${count}개 받는 중")
+            .setContentText(if (migration != null) "${migration.optInt("done")} / ${migration.optInt("total")}개 처리" else if (count == 0) "인터넷이 연결되면 이어서 받아요" else "눌러서 진행 상황 보기")
             .setContentIntent(openIntent()).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null, "앱 열기", openIntent()).build()).build()
     }
@@ -419,7 +429,7 @@ class FetchyRuntime private constructor(val context: Context) {
     }
     private fun resultNotification(job: JSONObject) {
         if (!store.settings().optBoolean("notifications", true)) return
-        val n = notificationBuilder(context, "results").setSmallIcon(R.drawable.ic_notification).setContentTitle(if (job.optString("state") == "completed") "다운로드 완료" else "다운로드 실패")
+        val n = notificationBuilder(context, "results").setSmallIcon(R.drawable.ic_notification).setContentTitle(if (job.optString("state") == "completed") "보관함에 넣었어요" else "저장하지 못했어요")
             .setContentText(job.optString("title")).setContentIntent(openIntent()).setAutoCancel(true).build()
         runCatching { notificationManager().notify(job.getString("id").hashCode(), n) }
     }
@@ -533,8 +543,8 @@ class RestartReceiver : BroadcastReceiver() {
         runtime.io.execute {
             try {
                 if (runtime.hasPending()) {
-                    val n = notificationBuilder(context, "results").setSmallIcon(R.drawable.ic_notification).setContentTitle("Fetchy 다운로드 복구")
-                        .setContentText("앱을 열어 중단된 다운로드를 재개하세요")
+                    val n = notificationBuilder(context, "results").setSmallIcon(R.drawable.ic_notification).setContentTitle("받다가 멈춘 파일이 있어요")
+                        .setContentText("앱을 열면 이어서 받아요")
                         .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).setAutoCancel(true).build()
                     context.getSystemService(NotificationManager::class.java).notify(101, n)
                 }

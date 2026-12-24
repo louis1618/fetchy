@@ -152,4 +152,4 @@ yt-dlp APK asset은 `#!/usr/bin/env python3\n` 23바이트가 앞에 있는 zipa
 
 ## 1.0.8 선택 기능
 
-[기능별 데이터·채널·제한](download-extras.md)을 참고하세요. `LoginChecks`, `DownloadFailure`, `Diagnostics`, `MediaExtras`, `PlaybackActivity`를 추가하고 기존 `Storage` 전송 저널과 `Runtime` 백그라운드 실행기를 확장합니다. 새 서버·Flutter 재생 플러그인·DB 버전 변경은 없습니다. 기존 레코드에 선택적 JSON 필드를 저장합니다.
+[기능별 데이터·채널·제한](download-extras.md)을 참고하세요. `LoginChecks`, `DownloadFailure`, `Diagnostics`, `MediaExtras`, `PlayerView`를 추가하고 기존 `Storage` 전송 저널과 `Runtime` 백그라운드 실행기를 확장합니다. 새 서버·Flutter 재생 플러그인·DB 버전 변경은 없습니다. 기존 레코드에 선택적 JSON 필드를 저장합니다.

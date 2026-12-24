@@ -565,13 +565,18 @@ class Storage(private val context: Context, private val store: Store) {
         }
         return children(parent).any { DC.getDocumentId(it.uri) == DC.getDocumentId(uri(record)) }
     }
+    fun readFile(id: String, limit: Long): ByteArray {
+        val record = file(id)
+        require(record.optLong("size") <= limit) { "File is too large to preview" }
+        return resolver.openInputStream(uri(record))!!.use { it.readBytes() }
+    }
     fun openFile(id: String, share: Boolean = false) {
         val record = file(id); val document = uri(record)
         val intent = if (share) Intent(Intent.ACTION_SEND).setType(record.getString("mime"))
             .putExtra(Intent.EXTRA_STREAM, document) else Intent(Intent.ACTION_VIEW).setDataAndType(document, record.getString("mime"))
         intent.clipData = ClipData.newRawUri(record.getString("name"), document)
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        val launch = if (share) Intent.createChooser(intent, "Share file").apply {
+        val launch = if (share) Intent.createChooser(intent, "공유").apply {
             clipData = intent.clipData
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         } else intent
