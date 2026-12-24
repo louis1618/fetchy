@@ -12,6 +12,8 @@ part 'ui/screens.dart';
 part 'ui/folders.dart';
 part 'ui/media.dart';
 part 'ui/download_extras.dart';
+part 'ui/settings.dart';
+part 'ui/browser.dart';
 
 void main() => runApp(const FetchyApp());
 
@@ -26,6 +28,7 @@ class _FetchyAppState extends State<FetchyApp> {
   final messenger = GlobalKey<ScaffoldMessengerState>();
   final navigator = GlobalKey<NavigatorState>();
   final url = TextEditingController();
+  final fileSearchController = TextEditingController();
   StreamSubscription<Map<String, dynamic>>? subscription;
   Map<String, dynamic> snapshot = {};
   Map<String, dynamic>? analysis;
@@ -49,7 +52,12 @@ class _FetchyAppState extends State<FetchyApp> {
   String fileSearch = '';
   bool searchVisible = false;
   bool showHistory = false;
-  bool settingsFromGear = false;
+  String? settingsSection;
+  bool addingLogin = false;
+  String? browserStart;
+  bool browserSelection = false;
+  String folderReturnFilter = 'all';
+  String folderReturnSearch = '';
   bool showRecent = false;
   final Map<String, Map<String, dynamic>> fileDetails = {};
   final Set<String> requestedDetails = {};
@@ -254,18 +262,7 @@ class _FetchyAppState extends State<FetchyApp> {
       if (result is! Map) throw const FormatException('분석 결과가 올바르지 않습니다.');
       if (mounted && epoch == analysisEpoch) {
         setState(() {
-          analysis = asMap(result);
-          subtitle = null;
-          audioTags = null;
-          outputVideoFormat = settings['videoFormat']?.toString() ?? 'mp4';
-          final kinds = asMaps(analysis!['assets'])
-              .expand((a) => asMaps(a['formats']))
-              .map((f) => f['kind'])
-              .toSet();
-          if (!kinds.contains(kind) && kinds.isNotEmpty) {
-            kind = kinds.first.toString();
-          }
-          selectDefaults();
+          applyAnalysis(asMap(result));
         });
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && epoch == analysisEpoch) {
@@ -296,6 +293,21 @@ class _FetchyAppState extends State<FetchyApp> {
     }
   }
 
+  void applyAnalysis(Map<String, dynamic> result) {
+    analysis = result;
+    subtitle = null;
+    audioTags = null;
+    outputVideoFormat = settings['videoFormat']?.toString() ?? 'mp4';
+    final kinds = asMaps(analysis!['assets'])
+        .expand((a) => asMaps(a['formats']))
+        .map((f) => f['kind'])
+        .toSet();
+    if (!kinds.contains(kind) && kinds.isNotEmpty) {
+      kind = kinds.first.toString();
+    }
+    selectDefaults();
+  }
+
   String selectionKey(dynamic asset, dynamic format) => '$asset\u0000$format';
 
   List<Map<String, dynamic>> formatsFor(
@@ -320,12 +332,17 @@ class _FetchyAppState extends State<FetchyApp> {
     final quality = settings['quality'] as int;
     int height(Map<String, dynamic> f) => (f['height'] as num?)?.toInt() ?? 0;
     if (mediaKind == 'video' && quality > 0) {
-      final eligible = formats.where((f) => height(f) <= quality).toList();
+      final eligible = formats
+          .where((f) => height(f) > 0 && height(f) <= quality)
+          .toList();
       if (eligible.isNotEmpty) {
         formats.clear();
         formats.addAll(eligible);
-      } else if (formats.isNotEmpty) {
-        final smallest = formats.map(height).reduce((a, b) => a < b ? a : b);
+      } else if (formats.any((f) => height(f) > 0)) {
+        final smallest = formats
+            .map(height)
+            .where((h) => h > 0)
+            .reduce((a, b) => a < b ? a : b);
         formats.removeWhere((f) => height(f) != smallest);
       }
     }
@@ -335,7 +352,18 @@ class _FetchyAppState extends State<FetchyApp> {
       if (mediaKind == 'video') {
         final resolution = height(b).compareTo(height(a));
         if (resolution != 0) return resolution;
-        // Same resolution: resolved HTTP streams avoid manifest/extractor startup.
+        final audio = (a['silent'] == true ? 1 : 0).compareTo(
+          b['silent'] == true ? 1 : 0,
+        );
+        if (audio != 0) return audio;
+        final fps = ((b['fps'] as num?) ?? 0).compareTo(
+          (a['fps'] as num?) ?? 0,
+        );
+        if (fps != 0) return fps;
+        final bitrate = ((b['bitrate'] as num?) ?? 0).compareTo(
+          (a['bitrate'] as num?) ?? 0,
+        );
+        if (bitrate != 0) return bitrate;
         final direct =
             (b.containsKey('directUrl') || b.containsKey('directSources')
                     ? 1
@@ -432,7 +460,11 @@ class _FetchyAppState extends State<FetchyApp> {
         analysis = null;
         preview = null;
         selected.clear();
-        url.clear();
+        if (browserSelection) {
+          browserSelection = false;
+        } else {
+          url.clear();
+        }
       }
     });
     if (success) {
@@ -448,6 +480,7 @@ class _FetchyAppState extends State<FetchyApp> {
     analysisWaitTimer?.cancel();
     subscription?.cancel();
     url.dispose();
+    fileSearchController.dispose();
     super.dispose();
   }
 
@@ -719,7 +752,11 @@ class _FetchyAppState extends State<FetchyApp> {
     return result;
   }
 
-  Future<bool> confirm(String title, String detail) async =>
+  Future<bool> confirm(
+    String title,
+    String detail, {
+    String action = '삭제',
+  }) async =>
       await showDialog<bool>(
         context: pageContext,
         builder: (context) => AlertDialog(
@@ -732,306 +769,10 @@ class _FetchyAppState extends State<FetchyApp> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('삭제'),
+              child: Text(action),
             ),
           ],
         ),
       ) ??
       false;
-
-  Widget toggle(String key, String title, String detail) =>
-      SwitchListTile.adaptive(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-        title: Text(title),
-        subtitle: detail.isEmpty ? null : Text(detail),
-        value: settings[key] == true,
-        onChanged: (value) =>
-            mutate('settingsSet', {'key': key, 'value': value}),
-      );
-
-  Widget choice(String key, String title, Map<dynamic, String> options) =>
-      ListTile(
-        title: Text(title),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              options[settings[key]] ?? '${settings[key] ?? '선택'}',
-              style: TextStyle(
-                color: Theme.of(pageContext).colorScheme.onSurface
-                    .withValues(alpha: .55),
-                fontSize: 13,
-              ),
-            ),
-            const Icon(Icons.chevron_right, size: 18),
-          ],
-        ),
-        onTap: () async {
-          final value = await showModalBottomSheet<dynamic>(
-            context: pageContext,
-            builder: (context) => SafeArea(
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ListTile(
-                      title: Text(
-                        title,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    for (final option in options.entries)
-                      ListTile(
-                        title: Text(option.value),
-                        trailing: option.key == settings[key]
-                            ? const Icon(Icons.check_circle, color: fetchyBlue)
-                            : null,
-                        onTap: () => Navigator.pop(context, option.key),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          );
-          if (value != null) {
-            await mutate('settingsSet', {'key': key, 'value': value});
-          }
-        },
-      );
-
-  List<Widget> settingsPage() => [
-    section('다운로드 설정'),
-    migrationCard(),
-    choice('quality', '기본 영상 화질', {
-      2160: '2160p',
-      1440: '1440p',
-      1080: '1080p',
-      720: '720p',
-      480: '480p',
-      360: '360p',
-      0: '최고 품질',
-    }),
-    choice('audioFormat', '기본 오디오 형식', {
-      'm4a': 'M4A',
-      'mp3': 'MP3',
-      'opus': 'Opus',
-    }),
-    ListTile(
-      title: const Text('저장 위치'),
-      subtitle:
-          '${settings['rootUri'] ?? ''}'.startsWith(
-            'content://com.luverse.fetchy.documents/',
-          )
-          ? const Text('자동 폴더 · 앱 삭제 시 파일도 삭제돼요.')
-          : null,
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            rootName,
-            style: TextStyle(
-              fontSize: 13,
-              color: Theme.of(pageContext).colorScheme.onSurface
-                  .withValues(alpha: .55),
-            ),
-          ),
-          const Icon(Icons.chevron_right, size: 18),
-        ],
-      ),
-      onTap: changeStorageLocation,
-    ),
-    toggle(
-      'platformFolders',
-      '플랫폼별 폴더 자동 생성',
-      'YouTube, Instagram 등 플랫폼별로 파일을 정리합니다.',
-    ),
-    section('네트워크'),
-    toggle('wifiOnly', 'Wi-Fi에서만 다운로드', ''),
-    choice('concurrency', '동시 다운로드 수', {1: '1개', 2: '2개', 3: '3개', 4: '4개'}),
-    SwitchListTile(
-      title: const Text('자동 재시도'),
-      value: (int.tryParse('${settings['retries']}') ?? 3) > 0,
-      onChanged: (value) =>
-          mutate('settingsSet', {'key': 'retries', 'value': value ? 3 : 0}),
-    ),
-    section('파일 저장과 다운로드'),
-    choice('videoFormat', '영상 형식', {
-      'mp4': 'MP4',
-      'webm': 'WebM',
-      'mkv': 'MKV',
-    }),
-    choice('nameRule', '파일 이름 규칙', {
-      'title_id': '제목 + ID',
-      'title': '제목',
-      'date_title': '날짜 + 제목',
-    }),
-    choice('duplicates', '중복 파일', {
-      'rename': '새 이름으로 저장',
-      'skip': '건너뛰기',
-      'replace': '덮어쓰기',
-    }),
-    choice('fileDate', '파일 날짜', {
-      'download': '현재 저장 시각',
-      'source': '플랫폼 게시 시각',
-    }),
-    const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 16),
-      child: Text(
-        '게시 시각이 없으면 현재 시각으로 저장합니다. 파일 수정 시각에 적용하며 갤러리 날짜는 촬영 정보·저장소에 따라 다를 수 있어요.',
-      ),
-    ),
-    toggle('mobileData', '모바일 데이터 허용', 'Wi-Fi 전용 설정이 켜져 있으면 대기'),
-    choice('retries', '재시도 횟수', {
-      0: '사용 안 함',
-      1: '1회',
-      2: '2회',
-      3: '3회',
-      4: '4회',
-      5: '5회',
-    }),
-    toggle('resume', '이어받기', '가능한 경우 중단된 지점부터 계속'),
-    toggle('audioMetadata', '오디오 정보 저장', '제목·아티스트·앨범을 파일에 저장'),
-    toggle('audioCover', '오디오 커버 저장', '제공되는 커버를 지원 형식에 포함'),
-    section('앱'),
-    toggle('notifications', '다운로드 알림', '진행 상황과 완료 알림 표시'),
-    choice('theme', '화면 테마', {'system': '시스템', 'light': '라이트', 'dark': '다크'}),
-    section('로그인과 쿠키'),
-    const Text('로그인이 필요한 콘텐츠에 사용됩니다. 쿠키는 기기에 보관되며 언제든 삭제할 수 있어요.'),
-    ...cookiePlatforms.map(cookieTile),
-    section('관리'),
-    ListTile(
-      leading: const Icon(Icons.bug_report_outlined),
-      title: const Text('문제 진단 공유'),
-      subtitle: const Text('쿠키·계정·원본 링크·제목은 제외합니다.'),
-      onTap: () => invoke('diagnosticsShare'),
-    ),
-    ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-      leading: const Icon(Icons.cleaning_services_outlined),
-      title: const Text('임시 파일 정리'),
-      subtitle: const Text('사용하지 않는 다운로드 임시 파일 삭제'),
-      onTap: () async {
-        if (await confirm('임시 파일 정리', '사용하지 않는 임시 파일을 삭제할까요?')) {
-          if (await mutate('cleanup')) {
-            redraw(() {
-              fileDetails.clear();
-              requestedDetails.clear();
-            });
-          }
-        }
-      },
-    ),
-    ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-      title: const Text('다운로드 엔진'),
-      subtitle: Text(
-        asMap(snapshot['engine'])['status'] == 'ready'
-            ? '기기 내 처리 · yt-dlp ${asMap(snapshot['engine'])['ytDlp'] ?? ''}\n영상 분석과 변환은 이 기기에서 실행됩니다.'
-            : asMap(snapshot['engine'])['status'] == 'unavailable'
-            ? '엔진을 준비하지 못했습니다. 앱을 다시 열어주세요.'
-            : '기기 내 엔진 준비 중',
-      ),
-    ),
-    ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-      title: const Text('오픈소스 라이선스'),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () async {
-        final text = await invoke('licenses');
-        if (!mounted || text is! String) return;
-        await showDialog<void>(
-          context: pageContext,
-          builder: (context) => AlertDialog(
-            title: const Text('오픈소스 라이선스'),
-            content: SizedBox(
-              width: 600,
-              child: SingleChildScrollView(child: SelectableText(text)),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('닫기'),
-              ),
-            ],
-          ),
-        );
-      },
-    ),
-    const SizedBox(height: 20),
-    const Center(child: Text('fetchy · 필요한 것만, 간편하게.')),
-  ];
-
-  Set<String> get cookiePlatforms => {
-    'youtube',
-    'instagram',
-    'tiktok',
-    'x',
-    ...((snapshot['cookiePlatforms'] as List?) ?? const []).map((p) => '$p'),
-    ...asMaps(snapshot['cookies']).map((c) => '${c['platform']}'),
-  };
-
-  Widget cookieTile(String platform) {
-    final cookies = asMaps(snapshot['cookies'])
-        .where((c) => c['platform'] == platform);
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14),
-      leading: const Icon(Icons.lock_outline_rounded),
-      title: Text(platform),
-      subtitle: Text(
-        asMaps(snapshot['loginStates'])
-                .where((s) => s['platform'] == platform)
-                .firstOrNull?['message']
-                ?.toString() ??
-            (cookies.isEmpty ? '저장된 쿠키 없음' : '쿠키 저장됨'),
-      ),
-      trailing: checkingLogins.contains(platform)
-          ? const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Icon(Icons.chevron_right),
-      onTap: () => cookieDialog(platform),
-    );
-  }
-
-  Future<void> cookieDialog(String platform) async {
-    final action = await showDialog<String>(
-      context: pageContext,
-      builder: (context) => SimpleDialog(
-        title: Text('$platform 쿠키'),
-        children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, 'cookiesCheck'),
-            child: const Text('로그인 상태 확인'),
-          ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, 'cookiesLogin'),
-            child: const Text('브라우저로 로그인'),
-          ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, 'cookiesImport'),
-            child: const Text('쿠키 파일 가져오기'),
-          ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, 'cookiesDelete'),
-            child: const Text('쿠키 삭제'),
-          ),
-        ],
-      ),
-    );
-    if (action == null) return;
-    if (action == 'cookiesCheck') {
-      if (checkingLogins.contains(platform)) return;
-      redraw(() => checkingLogins.add(platform));
-      await mutate(action, {'platform': platform});
-      redraw(() => checkingLogins.remove(platform));
-      return;
-    }
-    if (action == 'cookiesDelete' &&
-        !await confirm('쿠키 삭제', '$platform 로그인 쿠키를 삭제할까요?')) {
-      return;
-    }
-    await mutate(action, {'platform': platform});
-  }
 }

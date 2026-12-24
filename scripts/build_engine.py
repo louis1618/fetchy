@@ -11,9 +11,9 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / '.cache/engine'
 QJS_VERSION = '0.17.0'
-YTDLP_VERSION = '2026.08.19'
+YTDLP_VERSION = '2026.11.23'
 QJS_SHA = '559bc4c420475e55c7ab4510adbc562f55d7524d75e8e89d79ce4bb02f5687d9'
-YTDLP_SHA = '1fa6733c37ea6fb51c99ad8fe785e7b7e5f3246c9b980230329d4fb72ed8d4d6'
+YTDLP_SHA = 'e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256'
 
 
 def fetch(url, path, digest):

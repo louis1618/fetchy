@@ -223,7 +223,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             checkCanceled(a)
             val url = rawUrl.trim()
             val revision = cookies.revision()
-            val key = hash("6:${canonicalMediaUrl(url)}:$revision:$fullFormats")
+            val key = hash("9:${canonicalMediaUrl(url)}:$revision:$fullFormats")
             val cached = store.get("analysisCache", key)
             if (cached != null && System.currentTimeMillis() - cached.optLong("createdAt") in 0 until 120000) {
                 Log.i("FetchyAnalysis", "cache_hit elapsedMs=${SystemClock.elapsedRealtime() - start}")
@@ -289,28 +289,77 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             try { return analyzeX(uri, a) }
             catch (_: Exception) { checkCanceled(a); Log.i("FetchyAnalysis", "x_metadata_fallback") }
         }
-        if (platform == "Instagram" && !isInstagramStory(uri) && !fullFormats) {
-            try { return analyzeInstagram(uri, running ?: Active()) }
-            catch (_: Exception) { running?.let(::checkCanceled); Log.i("FetchyAnalysis", "instagram_embed_fallback") }
-        }
         initialize()
-        fun extract(api: String = ""): JSONObject {
-            val req = request(uri.toString(), analysis = true).addOption("--dump-single-json").addOption("--skip-download")
+        fun extract(api: String = "", source: URI = uri, useCookies: Boolean = api != "syndication"): JSONObject {
+            val req = request(source.toString(), analysis = true).addOption("--dump-single-json").addOption("--skip-download")
             if (!xPost) req.addOption("--ignore-no-formats-error")
             if (analyzeAsPlaylist(uri)) req.addOption("--yes-playlist").addOption("--playlist-end", 100)
             else req.addOption("--no-playlist")
             if (api.isNotEmpty()) req.addOption("--extractor-args", "twitter:api=$api")
             return JSONObject(execute(req, running ?: Active(), "analysis-${UUID.randomUUID()}", uri.toString(),
-                useCookies = api != "syndication", timeoutMs = 30000).out)
+                useCookies = useCookies, timeoutMs = 30000).out)
         }
         if (xPost && !authenticatedX) {
             try { return parseExtractedMedia(uri, platform, extract("syndication"), "syndication") }
             catch (_: Exception) { running?.let(::checkCanceled) }
         }
-        val root = try {
-            extract()
-        } catch (e: Exception) { throw safeError(e, running) }
-        return parseExtractedMedia(uri, platform, root)
+        val instagramPost = platform == "Instagram" && !isInstagramStory(uri) && !fullFormats
+        val analysis = try {
+            parseExtractedMedia(uri, platform, extract())
+        } catch (error: Exception) {
+            running?.let(::checkCanceled)
+            if (platform == "Instagram" && (!isInstagramStory(uri) || uri.path.startsWith("/stories/highlights/")) &&
+                cookies.list().any { it.optString("platform") == "instagram" && it.optInt("activeCount") > 0 }) {
+                try {
+                    return parseExtractedMedia(uri, platform, extract(useCookies = false)).also {
+                        if (instagramPost) preferLargerInstagramPhotos(uri, it, running ?: Active())
+                    }
+                } catch (_: Exception) { running?.let(::checkCanceled) }
+            }
+            if (instagramPost) {
+                try { return analyzeInstagram(uri, running ?: Active()) }
+                catch (_: Exception) { running?.let(::checkCanceled) }
+            }
+            vimeoPlayerUrl(uri)?.let { player ->
+                try {
+                    return parseExtractedMedia(uri, platform, extract(source = player)).also { result ->
+                        val assets = result.getJSONArray("assets")
+                        for (i in 0 until assets.length()) assets.getJSONObject(i).put("vimeoPlayer", true)
+                    }
+                } catch (_: Exception) { running?.let(::checkCanceled) }
+            }
+            throw safeError(error, running)
+        }
+        if (instagramPost) preferLargerInstagramPhotos(uri, analysis, running ?: Active())
+        return analysis
+    }
+
+    private fun vimeoPlayerUrl(uri: URI): URI? {
+        if (uri.host !in setOf("vimeo.com", "www.vimeo.com") || uri.rawQuery != null) return null
+        val id = Regex("^/(\\d+)/?$").matchEntire(uri.path)?.groupValues?.get(1) ?: return null
+        return URI("https://player.vimeo.com/video/$id")
+    }
+
+    private fun preferLargerInstagramPhotos(uri: URI, analysis: JSONObject, a: Active) {
+        fun photos(result: JSONObject): List<JSONObject> {
+            val assets = result.getJSONArray("assets")
+            return (0 until assets.length()).map(assets::getJSONObject).filter { it.optString("kind") == "image" }
+        }
+        fun area(format: JSONObject) = format.optLong("width") * format.optLong("height")
+        val originals = photos(analysis)
+        if (originals.isEmpty()) return
+        // Public embeds sometimes expose the uncapped source while the media API caps photos at 1080px.
+        val embed = try { photos(analyzeInstagram(uri, a)).associateBy { it.optString("extractorId") } }
+        catch (_: Exception) { checkCanceled(a); return }
+        for (asset in originals) {
+            val id = asset.optString("extractorId").takeIf { it.isNotBlank() } ?: continue
+            val candidate = embed[id]?.getJSONArray("formats")?.getJSONObject(0) ?: continue
+            val formats = asset.getJSONArray("formats")
+            val selected = formats.getJSONObject(0)
+            if (candidate.optString("ext") != selected.optString("ext") || area(candidate) <= area(selected)) continue
+            formats.put(0, candidate.put("id", selected.getString("id")))
+            asset.put("width", candidate.getInt("width")).put("height", candidate.getInt("height"))
+        }
     }
 
     @JvmName("parseExtractedMedia")
@@ -321,75 +370,75 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             val entry = entries.optJSONObject(i) ?: continue
             val fs = JSONArray()
             val rawFormats = entry.optJSONArray("formats") ?: JSONArray()
-            val image = instagramImage(root, entry)
-            if (image != null) {
-                fs.put(format("original", "Original", extension(URI(image).path), "image", 0, 0, false)
-                    .put("directUrl", image).put("headers", JSONObject().put("Referer", "https://www.instagram.com/")))
-            } else {
-                fun streams(f: JSONObject): Pair<Boolean, Boolean> {
-                    val v = f.optString("vcodec").takeUnless { it in setOf("", "null") }
-                    val ac = f.optString("acodec").takeUnless { it in setOf("", "null") }
-                    val ext = f.optString("ext")
-                    // Naver exposes dimensions/bitrates but omits codec names. Explicit "none" still wins.
-                    val video = if (v != null) v != "none" else ext in setOf("mp4", "webm", "mkv", "mov", "ts", "avi") && f.optInt("height") > 0
-                    val audio = if (ac != null) ac != "none" else f.optDouble("abr", 0.0) > 0 || (v == "none" && ext in setOf("m4a", "mp3", "opus", "ogg", "wav", "flac", "aac"))
-                    return video to audio
+            fun streams(f: JSONObject): Pair<Boolean, Boolean> {
+                val v = f.optString("vcodec").takeUnless { it in setOf("", "null") }
+                val ac = f.optString("acodec").takeUnless { it in setOf("", "null") }
+                val ext = f.optString("ext")
+                // Naver exposes dimensions/bitrates but omits codec names. Explicit "none" still wins.
+                val video = if (v != null) v != "none" else ext in setOf("mp4", "webm", "mkv", "mov", "ts", "avi") &&
+                    (f.optInt("height") > 0 || (platform == "Instagram" && entry.optDouble("duration", 0.0) > 0))
+                val audio = if (ac != null) ac != "none" else f.optDouble("abr", 0.0) > 0 ||
+                    (v == "none" && (ext in setOf("m4a", "mp3", "opus", "ogg", "wav", "flac", "aac") ||
+                        f.optString("protocol") in setOf("m3u8", "m3u8_native")))
+                return video to audio
+            }
+            val audio = (0 until rawFormats.length()).mapNotNull { rawFormats.optJSONObject(it) }
+                .lastOrNull { streams(it) == (false to true) && !it.optBoolean("has_drm") &&
+                    it.optString("format_id").matches(Regex("[A-Za-z0-9_.-]+")) }
+            for (j in 0 until rawFormats.length()) {
+                val f = rawFormats.optJSONObject(j) ?: continue
+                if (f.optBoolean("has_drm") || f.optString("format_id").isEmpty()) continue
+                if (isInstagramStory(uri) && entry.optBoolean("fetchy_story_image") && f.optString("format_id") == "fetchy-story-image") {
+                    val source = instagramMediaUri(f.getString("url"))
+                    val ext = extension(source.path)
+                    require(ext in IMAGE_EXTENSIONS) { "Invalid Instagram story image extension" }
+                    fs.put(format("fetchy-story-image", "Original", ext, "image", f.optInt("height"), f.optLong("filesize"), false)
+                        .put("width", f.optInt("width")).put("directUrl", source.toString())
+                        .put("headers", JSONObject().put("Referer", "https://www.instagram.com/")))
+                    continue
                 }
-                val audio = (0 until rawFormats.length()).mapNotNull { rawFormats.optJSONObject(it) }
-                    .filter { streams(it) == (false to true) && !it.optBoolean("has_drm") }
-                    .maxByOrNull { it.optDouble("abr", 0.0) }
-                for (j in 0 until rawFormats.length()) {
-                    val f = rawFormats.optJSONObject(j) ?: continue
-                    if (f.optBoolean("has_drm") || f.optString("format_id").isEmpty()) continue
-                    if (isInstagramStory(uri) && entry.optBoolean("fetchy_story_image") && f.optString("format_id") == "fetchy-story-image") {
-                        val source = instagramMediaUri(f.getString("url"))
-                        val ext = extension(source.path)
-                        require(ext in IMAGE_EXTENSIONS) { "Invalid Instagram story image extension" }
-                        fs.put(format("fetchy-story-image", "Original", ext, "image", f.optInt("height"), f.optLong("filesize"), false)
-                            .put("width", f.optInt("width")).put("directUrl", source.toString())
-                            .put("headers", JSONObject().put("Referer", "https://www.instagram.com/")))
-                        continue
-                    }
-                    if (entry.optBoolean("fetchy_original_image") && f.optString("format_id") == "fetchy-image") {
-                        val source = originalPhotoUrl(platform, f.getString("url"))
-                        val ext = f.getString("ext")
-                        require(ext in IMAGE_EXTENSIONS) { "Unsupported original image format" }
-                        fs.put(format("fetchy-image", "Original", ext, "image", f.optInt("height"), f.optLong("filesize"), false)
-                            .put("width", f.optInt("width")).put("directUrl", source)
-                            .put("headers", publicHeaders(f.optJSONObject("http_headers") ?: entry.optJSONObject("http_headers"))))
-                        continue
-                    }
-                    val (isVideo, isAudio) = streams(f)
-                    if (!isVideo && !isAudio) continue
-                    val id = f.getString("format_id")
-                    if (!id.matches(Regex("[A-Za-z0-9_.-]+"))) continue
-                    val merge = isVideo && f.optString("acodec") == "none" && audio != null && audio.optString("format_id").matches(Regex("[A-Za-z0-9_.-]+"))
-                    val selector = if (merge) "$id+${audio!!.getString("format_id")}" else id
-                    val ext = if (merge) "mkv" else f.optString("ext", "mp4")
-                    val h = if (f.optInt("width") > 0 && f.optInt("height") > 0) minOf(f.getInt("width"), f.getInt("height")) else f.optInt("height", 0)
-                    val size = f.optLong("filesize", f.optLong("filesize_approx", 0))
-                    fs.put(format(id, if (isVideo) (if (h > 0) "${h}p" else "Original") + (if (f.optString("acodec") == "none" && !merge) " (silent)" else "") else "${f.optInt("abr")} kbps",
-                        ext, if (isVideo) "video" else "audio", h, if (merge) 0 else size, merge).put("selector", selector).put("fps", f.optDouble("fps", 0.0)).put("width", f.optInt("width", 0)))
-                    val source = httpSource(f, entry, if (isVideo) "video" else "audio", platform)
-                    val audioSource = if (merge) httpSource(audio!!, entry, "audio", platform) else null
-                    if (source != null) {
-                        val selected = fs.getJSONObject(fs.length() - 1)
-                        if (!merge) selected.put("directUrl", source.getString("directUrl")).put("headers", source.getJSONObject("headers"))
-                        else if (audioSource != null) selected.put("directSources", JSONArray().put(source).put(audioSource))
-                    }
-                    if (!isVideo || (audio == null && isVideo && isAudio)) for (out in listOf("m4a", "mp3", "opus")) {
-                        val converted = format("$id-$out", out.uppercase(), out, "audio", 0, 0, false)
-                            .put("selector", id).put("extractAudio", true)
-                        if (source != null) converted.put("directUrl", source.getString("directUrl")).put("headers", source.getJSONObject("headers"))
-                            .put("sourceExt", source.getString("ext")).put("inputKind", if (isVideo) "video" else "audio")
-                        fs.put(converted)
-                    }
+                if (entry.optBoolean("fetchy_original_image") && f.optString("format_id") == "fetchy-image") {
+                    val source = originalPhotoUrl(platform, f.getString("url"))
+                    val ext = f.getString("ext")
+                    require(ext in IMAGE_EXTENSIONS) { "Unsupported original image format" }
+                    fs.put(format("fetchy-image", "Original", ext, "image", f.optInt("height"), f.optLong("filesize"), false)
+                        .put("width", f.optInt("width")).put("directUrl", source)
+                        .put("headers", publicHeaders(f.optJSONObject("http_headers") ?: entry.optJSONObject("http_headers"))))
+                    continue
                 }
-                if (fs.length() == 0 && rawFormats.length() == 0 && entry.optString("url").isNotEmpty()) {
-                    val ext = entry.optString("ext", extension(URI(entry.getString("url")).path))
-                    if (ext in MEDIA_EXTENSIONS) fs.put(format("direct", "Original", ext, kind(ext), 0, 0, false)
-                        .put("directUrl", checkedUrl(entry.getString("url")).toString()).put("headers", publicHeaders(entry.optJSONObject("http_headers"))))
+                val (isVideo, isAudio) = streams(f)
+                if (!isVideo && !isAudio) continue
+                val id = f.getString("format_id")
+                if (!id.matches(Regex("[A-Za-z0-9_.-]+"))) continue
+                val merge = isVideo && f.optString("acodec") == "none" && audio != null
+                val selector = if (merge) "$id+${audio!!.getString("format_id")}" else id
+                val ext = if (merge) "mkv" else f.optString("ext", "mp4")
+                val h = if (f.optInt("width") > 0 && f.optInt("height") > 0) minOf(f.getInt("width"), f.getInt("height")) else f.optInt("height", 0)
+                val size = f.optLong("filesize", f.optLong("filesize_approx", 0))
+                fs.put(format(id, if (isVideo) (if (h > 0) "${h}p" else "Original") + (if (f.optString("acodec") == "none" && !merge) " (silent)" else "") else "${f.optInt("abr")} kbps",
+                    ext, if (isVideo) "video" else "audio", h, if (merge) 0 else size, merge)
+                    .put("selector", selector).put("fps", f.optDouble("fps", 0.0)).put("width", f.optInt("width", 0))
+                    .put("bitrate", (1000 * f.optDouble("vbr", f.optDouble("tbr", 0.0))).toLong())
+                    .put("silent", isVideo && f.optString("acodec") == "none" && !merge))
+                val source = httpSource(f, entry, if (isVideo) "video" else "audio", platform)
+                val audioSource = if (merge) httpSource(audio!!, entry, "audio", platform) else null
+                if (source != null) {
+                    val selected = fs.getJSONObject(fs.length() - 1)
+                    if (!merge) selected.put("directUrl", source.getString("directUrl")).put("headers", source.getJSONObject("headers"))
+                    else if (audioSource != null) selected.put("directSources", JSONArray().put(source).put(audioSource))
                 }
+                if (!isVideo || (audio == null && isVideo && isAudio)) for (out in listOf("m4a", "mp3", "opus")) {
+                    val converted = format("$id-$out", out.uppercase(), out, "audio", 0, 0, false)
+                        .put("selector", id).put("extractAudio", true)
+                    if (source != null) converted.put("directUrl", source.getString("directUrl")).put("headers", source.getJSONObject("headers"))
+                        .put("sourceExt", source.getString("ext")).put("inputKind", if (isVideo) "video" else "audio")
+                    fs.put(converted)
+                }
+            }
+            if (fs.length() == 0 && rawFormats.length() == 0 && entry.optString("url").isNotEmpty()) {
+                val ext = entry.optString("ext", extension(URI(entry.getString("url")).path))
+                if (ext in MEDIA_EXTENSIONS) fs.put(format("direct", "Original", ext, kind(ext), 0, 0, false)
+                    .put("directUrl", checkedUrl(entry.getString("url")).toString()).put("headers", publicHeaders(entry.optJSONObject("http_headers"))))
             }
             if (fs.length() == 0) continue
             if (extractorApi.isNotEmpty()) for (j in 0 until fs.length()) fs.getJSONObject(j).put("extractorApi", extractorApi)
@@ -399,7 +448,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             val asset = JSONObject().put("id", "${entry.optString("id", "item")}:${if (root.has("entries")) entry.optInt("playlist_index", i + 1) else 0}")
                 .put("extractorId", entry.optString("id"))
                 .put("title", title).put("kind", fs.getJSONObject(0).getString("kind"))
-                .put("thumbnail", entry.optString("thumbnail", image ?: ""))
+                .put("thumbnail", entry.optString("thumbnail"))
                 .put("duration", entry.optDouble("duration", 0.0)).put("width", entry.optInt("width", 0)).put("height", entry.optInt("height", 0)).put("fps", entry.optDouble("fps", 0.0))
                 .put("playlistIndex", if (root.has("entries")) entry.optInt("playlist_index", i + 1) else 0).put("formats", fs)
                 .put("resolvedInfo", resolved)
@@ -497,7 +546,8 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         val title = caption?.takeIf { it.isNotBlank() }?.take(300)
             ?: media.optJSONObject("owner")?.optString("username")?.takeIf { it.isNotBlank() }?.let { "Instagram · $it" } ?: "Instagram"
         for ((index, node) in nodes.withIndex()) {
-            val video = node.optBoolean("is_video") && node.optString("__typename") == "GraphVideo"
+            val type = node.optString("__typename")
+            val video = node.opt("is_video") == true && (type.isEmpty() || type == "GraphVideo")
             val dimensions = node.optJSONObject("dimensions") ?: JSONObject()
             val width = dimensions.optInt("width")
             val height = dimensions.optInt("height")
@@ -507,14 +557,12 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 val url = instagramMediaUri(node.getString("video_url"))
                 // Graph dimensions describe the display canvas, not this encoded stream.
                 // Leave resolution unknown until ffprobe; otherwise portrait posts lose the default selection.
-                fs.put(format("embed-original", "Original", "mp4", "video", 0, 0, false)
+                fs.put(format("embed-original", "임베드 영상", "mp4", "video", 0, 0, false)
                     .put("directUrl", url.toString()).put("headers", headers))
-                fs.put(format("automatic", "설정 화질 자동 선택", "mp4", "video", 0, 0, true).put("automatic", true)
-                    .put("originalFallback", JSONObject(fs.getJSONObject(0).toString())))
                 for (ext in listOf("m4a", "mp3", "opus")) fs.put(format("embed-audio-$ext", ext.uppercase(), ext, "audio", 0, 0, false)
                     .put("directUrl", url.toString()).put("headers", headers).put("extractAudio", true).put("sourceExt", "mp4").put("inputKind", "video"))
             } else {
-                require(node.optString("__typename") == "GraphImage" && !node.optBoolean("is_video")) { "Unsupported Instagram media" }
+                require(node.opt("is_video") == false && (type.isEmpty() || type == "GraphImage")) { "Unsupported Instagram media" }
                 // Explicit GraphImage original only. Never promote an OG/video thumbnail to a download.
                 val image = originalInstagram(node.optString("display_url")) ?: throw IOException("Instagram image is not an original")
                 fs.put(format("original", "Original", extension(URI(image).path), "image", height, 0, false).put("width", width)
@@ -734,22 +782,39 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 return output
             }
             if (selected.optString("directUrl").isNotEmpty() || selected.has("directSources")) {
-                try { return completed(downloadSources(selected, workDir, a, onProgress)) }
+                val source = try { downloadSources(selected, workDir, a, onProgress) }
                 catch (e: Expired) {
                     checkCanceled(a)
-                    val fresh = analyzeInternal(job.getString("sourceUrl"), a, fullFormats = selection.has("selector")).getJSONArray("assets")
+                    val raw = job.getString("sourceUrl")
+                    val previousAsset = job.getJSONObject("asset")
+                    val fromEmbed = selection.optString("id").startsWith("embed-") ||
+                        (job.optString("platform") == "Instagram" && !selection.has("selector") &&
+                            selection.optString("id") in setOf("original", "automatic"))
+                    val fresh = (if (fromEmbed) analyzeInstagram(checkedUrl(canonicalMediaUrl(raw)), a)
+                        else analyzeInternal(raw, a, fullFormats = selection.has("selector"))).getJSONArray("assets")
                     val asset = (0 until fresh.length()).map { fresh.getJSONObject(it) }.firstOrNull { it.getString("id") == job.getString("assetId") }
                         ?: throw IOException("Selected asset is no longer available")
                     val formats = asset.getJSONArray("formats")
-                    selected = (0 until formats.length()).map { formats.getJSONObject(it) }.firstOrNull { it.getString("id") == job.getString("formatId") }
+                    val idToRefresh = if (job.getString("formatId") == "automatic" && fromEmbed) "embed-original" else job.getString("formatId")
+                    val refreshed = (0 until formats.length()).map { formats.getJSONObject(it) }.firstOrNull {
+                        it.getString("id") == idToRefresh ||
+                            (idToRefresh == "automatic" && it.optString("selector") == selection.optString("selector"))
+                    }
                         ?: throw IOException("Selected format is no longer available")
-                    require(selected.optString("kind") == selection.optString("kind") && selected.optString("ext") == selection.optString("ext")) { "Selected format changed" }
+                    require(refreshed.optString("kind") == selection.optString("kind") && refreshed.optString("ext") == selection.optString("ext") &&
+                        refreshed.optString("selector") == selection.optString("selector")) { "Selected format changed" }
                     // Keep the original reference: Runtime reads its validated metadata.
                     selection.keys().asSequence().toList().forEach { selection.remove(it) }
-                    selected.keys().forEach { selection.put(it, selected.get(it)) }
+                    refreshed.keys().forEach { selection.put(it, refreshed.get(it)) }
+                    selection.put("id", job.getString("formatId"))
                     selected = selection
-                    return completed(downloadSources(selected, workDir, a, onProgress))
+                    previousAsset.put("resolvedInfo", asset.optString("resolvedInfo"))
+                    if (selected.has("directUrl") || selected.has("directSources")) {
+                        try { downloadSources(selected, workDir, a, onProgress) }
+                        catch (expired: Expired) { if (!selected.has("selector")) throw expired else null }
+                    } else null
                 }
+                if (source != null) return completed(source)
             }
             initialize()
             val automatic = selected.optBoolean("automatic")
@@ -759,7 +824,9 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             val anonymousX = selected.optString("extractorApi") == "syndication" && !cookies.hasXSession()
             val ext = selected.getString("ext")
             fun downloadRequest(info: File?): YoutubeDLRequest {
-                val req = request(if (info == null) job.getString("sourceUrl") else null).addOption("-f", selector)
+                val source = job.getString("sourceUrl")
+                val player = if (job.getJSONObject("asset").optBoolean("vimeoPlayer")) vimeoPlayerUrl(URI(source)) else null
+                val req = request(if (info == null) player?.toString() ?: source else null).addOption("-f", selector)
                 .addOption("--newline").addOption("--progress").addOption("--continue").addOption("--no-overwrites")
                 .addOption("--concurrent-fragments", 3).addOption("--abort-on-unavailable-fragments").addOption("--fragment-retries", 3)
                 .addOption("-o", File(workDir, "media.%(ext)s").absolutePath)
@@ -782,7 +849,8 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                 if (info != null) req.addOption("--load-info-json", info.absolutePath)
                 return req
             }
-            val info = resolvedInfo(job)
+            // Loaded Vimeo info can retry the original watch page instead of the public player.
+            val info = if (job.getJSONObject("asset").optBoolean("vimeoPlayer")) null else resolvedInfo(job)
             val infoFile = info?.let { File(workDir, "resolved-info.json").apply { writeText(it.toString()) } }
             var bytes = 0L; var total = selected.optLong("sizeBytes", -1).takeIf { it > 0 } ?: -1L
             var stage = "running"
@@ -1133,15 +1201,6 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         return url
     }
 
-    private fun instagramImage(root: JSONObject, e: JSONObject): String? {
-        fun extractor(j: JSONObject) = j.optString("extractor_key", j.optString("extractor")).lowercase()
-        if (extractor(root) != "instagram" || extractor(e) != "instagram" || e.optJSONArray("formats")?.length()?.let { it > 0 } == true ||
-            (!e.isNull("duration") && e.has("duration")) || e.optString("url").isNotEmpty() || e.optString("ext").isNotEmpty()) return null
-        val thumbs = e.optJSONArray("thumbnails") ?: return null
-        val candidates = (0 until thumbs.length()).mapNotNull { originalInstagram(thumbs.optJSONObject(it)?.optString("url") ?: "") }
-        val preferred = candidates.filter { !query(URI(it)).containsKey("stp") }.ifEmpty { candidates }
-        return preferred.singleOrNull()
-    }
     private fun originalInstagram(raw: String): String? = runCatching {
         val u = URI(raw); val q = query(u)
         require(u.scheme == "https" && u.rawUserInfo == null && u.port in listOf(-1, 443) &&

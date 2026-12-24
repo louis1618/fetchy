@@ -35,8 +35,8 @@ internal enum class FailureKind(val code: String, val message: String, val help:
                 has("timed? ?out|timeout|connection|network|temporary|http error 5[0-9]{2}|네트워크") -> NETWORK
                 has("members.only|membership|premium.only|subscriber.only|join this channel|purchase|이용 권한") -> MEMBERSHIP
                 has("age.restrict|confirm your age|verify your age|연령 확인") -> AGE
-                has("login required|log in|sign in|authentication|private (video|account)|protected|not a bot|로그인이 필요") -> AUTH
                 has("drm|encrypted media|보호된 미디어") -> DRM
+                has("login required|log in|logged[ -]in|sign in|authentication|private (video|account)|protected|not a bot|로그인이 필요") -> AUTH
                 has("unsupported (url|link)|지원되지 않는 링크") -> UNSUPPORTED
                 has("requested format|no (video formats|supported original media)|selected (format|asset).*no longer|원본 형식을") -> FORMAT
                 has("not found|unavailable|deleted|http error (404|410)|does not exist|document missing|원본 파일이 삭제") -> MISSING

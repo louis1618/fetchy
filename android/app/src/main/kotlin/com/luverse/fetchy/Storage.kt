@@ -137,9 +137,28 @@ class Storage(private val context: Context, private val store: Store) {
         val rootUri = store.settings().optString("rootUri")
         if (rootUri.isEmpty()) return@synchronized null
         if (store.settings().optBoolean("disabled:$rootUri:$canonical")) return@synchronized null
-        store.list("folders").firstOrNull { it.optString("mappingRootUri", it.optString("rootUri")) == rootUri && it.optString("platform") == canonical && it.optBoolean("mappingEnabled", true) }
-            ?.also { check(!it.optBoolean("deleting") && exists(uri(it))) { "Platform folder unavailable" } }
-            ?: createFolder(canonical, canonical)
+        val mapped = store.list("folders").firstOrNull {
+            it.optString("mappingRootUri", it.optString("rootUri")) == rootUri &&
+                it.optString("platform") == canonical && it.optBoolean("mappingEnabled", true)
+        } ?: return@synchronized createFolder(canonical, canonical)
+        restoreMappedFolder(mapped)
+    }
+
+    private fun restoreMappedFolder(record: JSONObject): JSONObject? {
+        if (record.optBoolean("deleting")) return null
+        if (existsForDeletion(record, "parentId")) return record
+        // Reuse the mapping's ID so queued jobs and folder settings keep their destination.
+        if (!record.isNull("parentId") && record.optString("parentId").isNotEmpty()) return null
+        val parent = rootOf(record)
+        val name = valid(record.getString("name"))
+        val existing = children(parent).firstOrNull { it.name == name }
+        if (existing != null && (existing.mime != directory || store.list("folders").any {
+                it.getString("id") != record.getString("id") && uri(it) == existing.uri
+            })) return null
+        val restored = existing?.uri ?: DC.createDocument(resolver, parent, directory, name) ?: return null
+        record.put("uri", restored.toString()).put("missing", false)
+        store.put("folders", record)
+        return record
     }
 
     fun renameFolder(id: String, name: String) = synchronized(lock) {
@@ -195,7 +214,12 @@ class Storage(private val context: Context, private val store: Store) {
         store.get("folderOps", "publish:$jobId")?.let { finishPublish(it); return@synchronized file(jobId) }
         valid(name); require(source.isFile) { "Download source missing" }
         require(jobId.isNotBlank() && mime.isNotBlank() && mime != directory) { "Invalid publish request" }
-        val targetFolder = folderId?.takeIf { it.isNotEmpty() }?.let { folder(it) }
+        val targetFolder = folderId?.takeIf { it.isNotEmpty() }?.let {
+            val record = folder(it)
+            if (!record.isNull("platform") && record.optBoolean("mappingEnabled", true)) {
+                restoreMappedFolder(record) ?: error("Destination unavailable")
+            } else record
+        }
         check(targetFolder?.optBoolean("deleting") != true) { "Folder deletion pending" }
         val publishRoot = targetFolder?.getString("rootUri")
             ?: rootUri
@@ -274,6 +298,7 @@ class Storage(private val context: Context, private val store: Store) {
                     job.optJSONObject("mediaMetadata")?.let { metadata -> metadata.keys().forEach { key -> it.put(key, metadata.opt(key)) } }
                     job.optJSONObject("asset")?.let { asset -> for (key in listOf("thumbnail", "duration", "width", "height", "fps")) if (asset.has(key) && !it.has(key)) it.put(key, asset.opt(key)) }
                 }
+                if (!it.has("savedAt")) it.put("savedAt", System.currentTimeMillis())
                 if (!it.has("mediaDate") && modified > 0) it.put("mediaDate", modified)
                 store.put("files", it)
             }

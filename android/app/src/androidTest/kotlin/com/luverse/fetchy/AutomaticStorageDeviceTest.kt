@@ -106,6 +106,34 @@ class AutomaticStorageDeviceTest {
     @Test fun pendingDeletionJournalRecoversAfterFileWasDeleted() = externallyDeletedFixture(false, true)
     @Test fun deletedAutomaticFileCanBeRemovedFromLibrary() = automatic { externallyDeletedFixture(false, false) }
 
+    @Test fun deletedPlatformFolderRestoresItsMappingForNewAndExistingJobs() = automatic { storage ->
+        val root = store.settings().getString("rootUri")
+        val mapped = store.list("folders").filter { it.optString("mappingRootUri", it.optString("rootUri")) == root }
+        val platform = listOf("Mixcloud", "Kick", "Streamable").first {
+            !store.settings().optBoolean("disabled:$root:$it") && mapped.none { row -> row.optString("platform") == it }
+        }
+        val jobId = UUID.randomUUID().toString()
+        val folder = storage.createFolder("platform-fixture-$jobId", platform)
+        val id = folder.getString("id")
+        val source = File(context.cacheDir, "$jobId.txt").apply { writeText(jobId) }
+        try {
+            fun deleteMappedDirectory() {
+                val current = store.get("folders", id)!!
+                assertTrue(DC.deleteDocument(context.contentResolver, Uri.parse(current.getString("uri"))))
+            }
+            deleteMappedDirectory()
+            assertEquals(id, storage.folderFor(platform)!!.getString("id"))
+            deleteMappedDirectory()
+            val record = storage.publish(jobId, source, "fixture.txt", "text/plain", id)
+            assertEquals(id, record.getString("folderId"))
+            val saved = Uri.parse(record.getString("uri"))
+            assertEquals(jobId, context.contentResolver.openInputStream(saved)!!.bufferedReader().use { it.readText() })
+        } finally {
+            if (store.get("files", jobId) != null) storage.deleteFile(jobId)
+            source.delete()
+        }
+    }
+
     @Test fun actualMediaDownloadPublishesWithoutStorageApproval() = automatic {
         PlatformDeviceTest().individualLinkDownloadsAndSaves()
     }

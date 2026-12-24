@@ -4,7 +4,7 @@ Fetchy는 GPL 소스·라이선스 고지 포함 방침으로 제공됩니다. �
 
 | 구성요소 | 고정 버전/용도 | 로컬 고지·소스 위치 |
 | --- | --- | --- |
-| yt-dlp | 2026.08.19, 미디어 추출·다운로드 | [Unlicense 전문](licenses/yt-dlp.txt), [번들 입력](scripts/build_engine.py), [업스트림](https://github.com/yt-dlp/yt-dlp) |
+| yt-dlp | 2026.11.23, 미디어 추출·다운로드 | [Unlicense 전문](licenses/yt-dlp.txt), [번들 입력](scripts/build_engine.py), [업스트림](https://github.com/yt-dlp/yt-dlp) |
 | QuickJS-NG | 0.17.0, JavaScript 실행 | [MIT 전문·저작권](licenses/QuickJS-NG.txt), [재현 스크립트](scripts/build_engine.py), [업스트림](https://github.com/quickjs-ng/quickjs) |
 | youtubedl-android | library/ffmpeg 0.18.1, Android wrapper | [GPLv3 전문](licenses/youtubedl-android.txt), [의존성 설정](android/app/build.gradle.kts), [업스트림](https://github.com/yausername/youtubedl-android) |
 

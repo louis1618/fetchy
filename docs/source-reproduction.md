@@ -6,7 +6,7 @@
 
 | 입력 | 버전 | SHA-256 |
 | --- | --- | --- |
-| yt-dlp 릴리스의 `yt-dlp` 파일 | 2026.08.19 | `1fa6733c37ea6fb51c99ad8fe785e7b7e5f3246c9b980230329d4fb72ed8d4d6` |
+| yt-dlp 릴리스의 `yt-dlp` 파일 | 2026.11.23 | `e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256` |
 | QuickJS-NG 태그 소스 tarball | 0.17.0 | `559bc4c420475e55c7ab4510adbc562f55d7524d75e8e89d79ce4bb02f5687d9` |
 
 입력 URL은 스크립트에 있습니다. yt-dlp는 `android/app/src/main/assets/yt-dlp`에 저장합니다. QuickJS는 `.cache/engine`에서 NDK·CMake로 API 24용 ARM64/x86_64 실행 파일을 빌드하고 `android/app/src/main/jniLibs/<ABI>/libfetchyqjs.so`에 배치합니다. 링커는 16 KiB 최대 페이지 크기를 지정합니다. 확장자가 `.so`인 QuickJS 파일은 실행 파일입니다.

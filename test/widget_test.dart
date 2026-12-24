@@ -61,6 +61,7 @@ void main() {
     snapshot['files'] = [];
     snapshot['jobs'] = [];
     snapshot['recentLinks'] = [];
+    snapshot['cookies'] = [];
     snapshot['cookiePlatforms'] = [];
     snapshot['loginStates'] = [];
     snapshot['storageMigration'] = {};
@@ -138,6 +139,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> settingsGroup(WidgetTester tester, String group) async {
+    await tester.tap(find.text(group));
+    await tester.pumpAndSettle();
+  }
+
   test('native map conversion and byte labels', () {
     expect(asMap({1: 'value'}), {'1': 'value'});
     expect(
@@ -149,6 +155,77 @@ void main() {
     );
     expect(bytesLabel(1024), '1.0 KB');
     expect(bytesLabel(null), '크기 미정');
+  });
+
+  testWidgets('browser keeps its page and ignores an older analysis', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const views = MethodChannel('flutter/platform_views');
+    final browserCalls = <MethodCall>[];
+    MethodChannel? browser;
+    messenger.setMockMethodCallHandler(views, (call) async {
+      if (call.method == 'resize') {
+        final size = asMap(call.arguments);
+        return {'width': size['width'], 'height': size['height']};
+      }
+      if (call.method != 'create') return null;
+      browser = MethodChannel(
+        'com.luverse.fetchy/browser/${asMap(call.arguments)['id']}',
+      );
+      messenger.setMockMethodCallHandler(browser!, (call) async {
+        browserCalls.add(call);
+        return call.method == 'load';
+      });
+      return 1;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(views, null);
+      if (browser != null) messenger.setMockMethodCallHandler(browser!, null);
+    });
+
+    Future<void> page(String? post) async {
+      await messenger.handlePlatformMessage(
+        browser!.name,
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('page', {
+            'url': post ?? 'https://www.instagram.com/',
+            'post': post,
+          }),
+        ),
+        (_) {},
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await start(tester);
+    await tester.tap(find.text('인앱 브라우저'));
+    await tester.pump();
+    await tester.pump();
+    expect(browserCalls.single.arguments, 'https://www.instagram.com/');
+
+    final first = analysisGate = Completer<dynamic>();
+    await page('https://www.instagram.com/p/first/');
+    expect(calls.last.arguments, {
+      'url': 'https://www.instagram.com/p/first/',
+      'remember': false,
+    });
+    analysisGate = null;
+    await page(null);
+    first.complete(analysis);
+    await tester.pumpAndSettle();
+    expect(find.text('영상 1개'), findsNothing);
+    expect(calls.any((call) => call.method == 'cancelAnalysis'), isTrue);
+
+    await page('https://www.instagram.com/p/second/');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('영상 1개'));
+    await tester.pumpAndSettle();
+    expect(find.text('여행 기록'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('영상 1개'), findsOneWidget);
+    expect(browserCalls.map((call) => call.method), ['load']);
   });
 
   testWidgets('shared metadata appears before formats and cannot enqueue', (
@@ -307,15 +384,57 @@ void main() {
     );
   });
 
+  testWidgets(
+    'video defaults prefer higher bitrate at the selected resolution',
+    (tester) async {
+      final original = analysis['assets'];
+      addTearDown(() => analysis['assets'] = original!);
+      analysis['assets'] = [
+        {
+          'id': 'asset',
+          'title': '바다',
+          'kind': 'video',
+          'formats': [
+            for (final (id, height, bitrate) in [
+              ('embed', 0, 0),
+              ('preview', 1080, 500000),
+              ('full', 1080, 2100000),
+              ('over-limit', 2160, 5000000),
+            ])
+              {
+                'id': id,
+                'label': '${height}p',
+                'height': height,
+                'bitrate': bitrate,
+                'kind': 'video',
+                'ext': 'mp4',
+                if (id == 'preview')
+                  'directUrl': 'https://example.com/video.mp4',
+              },
+          ],
+        },
+      ];
+      shared = 'https://example.com/video';
+      await start(tester);
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      final enqueue = asMap(
+        calls.firstWhere((c) => c.method == 'enqueue').arguments,
+      );
+      expect(asMaps(enqueue['selections']).single['formatId'], 'full');
+    },
+  );
+
   testWidgets('Korean tabs and settings render', (tester) async {
     await start(tester);
     expect(find.text('Fetchy'), findsOneWidget);
     await tester.tap(find.text('파일').last);
     await tester.pumpAndSettle();
-    expect(find.text('전체 (0)'), findsOneWidget);
+    expect(find.text('최근 저장'), findsOneWidget);
     await tester.tap(find.text('설정').last);
     await tester.pumpAndSettle();
-    expect(find.text('다운로드 설정'), findsOneWidget);
+    expect(find.text('다운로드 기본값'), findsOneWidget);
+    await settingsGroup(tester, '다운로드 기본값');
     expect(find.text('기본 영상 화질'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -344,16 +463,17 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('링크 분석'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('1080p'));
-    await tester.tap(find.text('1080p'));
-    await tester.pump();
     await tester.ensureVisible(find.byType(SegmentedButton<String>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('오디오').first);
     await tester.pumpAndSettle();
+    await tester.tap(find.text('오디오 형식'));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('오디오 · m4a'));
     await tester.tap(find.text('오디오 · m4a'));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('적용'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('총 2개 선택'), findsNothing);
     expect(find.text('저장하기 (2개)'), findsNothing);
     await tester.ensureVisible(find.text('저장하기'));
@@ -463,6 +583,7 @@ void main() {
       expect(calls.where((c) => c.method == 'folderCreate'), hasLength(1));
       await tester.tap(find.text('설정').last);
       await tester.pumpAndSettle();
+      await settingsGroup(tester, '저장 및 정리');
       await tester.ensureVisible(find.text('저장 위치'));
       await tester.tap(find.text('저장 위치'));
       await tester.pumpAndSettle();
@@ -481,12 +602,7 @@ void main() {
     await start(tester);
     await tester.tap(find.text('파일').last);
     await tester.pumpAndSettle();
-    await tester.longPress(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is Semantics && widget.properties.label == 'gone.mp4',
-      ),
-    );
+    await tester.longPress(find.text('gone.mp4'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('삭제'));
     await tester.tap(find.text('삭제'));
@@ -574,6 +690,7 @@ void main() {
     );
     await tester.tap(find.text('설정').last);
     await tester.pumpAndSettle();
+    await settingsGroup(tester, '다운로드 기본값');
     expect(find.text('1080p'), findsOneWidget);
     await tester.tap(find.text('1080p'));
     await tester.pumpAndSettle();
@@ -635,12 +752,7 @@ void main() {
           (_) {},
         );
     await tester.pumpAndSettle();
-    await tester.longPress(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is Semantics && widget.properties.label == 'clip.mp4',
-      ),
-    );
+    await tester.longPress(find.text('clip.mp4'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('이동'));
     await tester.pumpAndSettle();
@@ -810,17 +922,21 @@ void main() {
   testWidgets('cookie login import and deletion call native methods', (
     tester,
   ) async {
+    snapshot['cookies'] = [
+      {'platform': 'youtube'},
+    ];
     await start(tester);
     await tester.tap(find.text('설정').last);
     await tester.pumpAndSettle();
+    await settingsGroup(tester, '플랫폼 로그인');
     for (final entry in {
       '브라우저로 로그인': 'cookiesLogin',
       '쿠키 파일 가져오기': 'cookiesImport',
-      '쿠키 삭제': 'cookiesDelete',
+      '다운로드 연결 해제': 'cookiesDelete',
     }.entries) {
-      await tester.scrollUntilVisible(find.text('youtube'), 400);
+      await tester.scrollUntilVisible(find.text('YouTube'), 400);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('youtube'));
+      await tester.tap(find.text('YouTube'));
       await tester.pumpAndSettle();
       await tester.tap(find.text(entry.key));
       await tester.pumpAndSettle();
@@ -840,7 +956,7 @@ void main() {
     (tester) async {
       snapshot['cookiePlatforms'] = ['youtube', 'naver', 'bilibili'];
       await start(tester);
-      await tester.tap(find.text('더보기'));
+      await tester.tap(find.text('모든 사이트'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Streamable'),
@@ -854,6 +970,8 @@ void main() {
       });
       await tester.tap(find.text('설정').last);
       await tester.pumpAndSettle();
+      await settingsGroup(tester, '플랫폼 로그인');
+      await settingsGroup(tester, '플랫폼 추가');
       await tester.scrollUntilVisible(find.text('naver'), 400);
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('naver'));
@@ -1051,31 +1169,26 @@ void main() {
     await start(tester);
     await tester.tap(find.text('파일').last);
     await tester.pumpAndSettle();
-    final caption = find.text('0개의 파일');
+    final caption = find.text('0개');
+    expect(caption, findsOneWidget);
+    expect(Theme.of(tester.element(caption)).brightness, Brightness.dark);
+  });
+  testWidgets('dark home uses the bundled platform mark', (tester) async {
+    snapshot['settings'] = {...asMap(snapshot['settings']), 'theme': 'dark'};
+    await start(tester);
+    final mark = find.byWidgetPredicate(
+      (widget) =>
+          widget is Image &&
+          widget.image is AssetImage &&
+          (widget.image as AssetImage).assetName ==
+              'assets/platform/tiktok.png',
+    );
+    expect(mark, findsOneWidget);
     expect(
-      tester.widget<Text>(caption).style!.color,
-      Theme.of(tester.element(caption)).colorScheme.onSurface
-          .withValues(alpha: .6),
+      tester.widget<Image>(mark).color,
+      Theme.of(tester.element(mark)).colorScheme.onSurface,
     );
   });
-  testWidgets(
-    'dark home shortcut background uses the current shell theme on first render',
-    (tester) async {
-      snapshot['settings'] = {...asMap(snapshot['settings']), 'theme': 'dark'};
-      await start(tester);
-      final more = find.byIcon(Icons.more_horiz);
-      final tile = find
-          .ancestor(of: more, matching: find.byType(Container))
-          .first;
-      final decoration =
-          tester.widget<Container>(tile).decoration! as BoxDecoration;
-      expect(
-        decoration.color,
-        Theme.of(tester.element(more)).colorScheme.surfaceContainerLowest,
-      );
-      expect(decoration.color, isNot(Colors.white));
-    },
-  );
   testWidgets(
     'a removed current folder returns browsing and plus to the real root',
     (tester) async {
@@ -1095,7 +1208,7 @@ void main() {
             (_) {},
           );
       await tester.pumpAndSettle();
-      expect(find.text('전체 (0)'), findsOneWidget);
+      expect(find.text('최근 저장'), findsOneWidget);
       await tester.tap(find.byTooltip('새 폴더'));
       await tester.pumpAndSettle();
       expect(find.text('기본 저장 위치'), findsOneWidget);
@@ -1228,19 +1341,26 @@ void main() {
         'message': '쿠키 만료 · 다시 로그인하세요',
       },
     ];
+    snapshot['cookies'] = [
+      {'platform': 'youtube'},
+    ];
     await start(tester);
     await tester.tap(find.text('설정').last);
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('youtube'), 400);
-    await tester.tap(find.text('youtube'));
+    await settingsGroup(tester, '플랫폼 로그인');
+    await tester.tap(find.text('YouTube'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('로그인 상태 확인'));
     await tester.pumpAndSettle();
     expect(calls.singleWhere((c) => c.method == 'cookiesCheck').arguments, {
       'platform': 'youtube',
     });
-    await tester.scrollUntilVisible(find.text('문제 진단 공유'), 300);
+    await tester.tap(find.byTooltip('뒤로'));
+    await tester.pumpAndSettle();
+    await settingsGroup(tester, '앱 및 지원');
     await tester.tap(find.text('문제 진단 공유'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '공유'));
     await tester.pumpAndSettle();
     expect(calls.where((c) => c.method == 'diagnosticsShare'), hasLength(1));
   });
@@ -1260,6 +1380,7 @@ void main() {
     await tester.tap(find.text('이전 계속하기'));
     await tester.pumpAndSettle();
     expect(calls.where((c) => c.method == 'migrationRetry'), hasLength(1));
+    await settingsGroup(tester, '저장 및 정리');
     await tester.ensureVisible(find.text('저장 위치'));
     await tester.tap(find.text('저장 위치'));
     await tester.pumpAndSettle();
@@ -1278,11 +1399,7 @@ void main() {
     await start(tester);
     await tester.tap(find.text('파일').last);
     await tester.pumpAndSettle();
-    await tester.longPress(
-      find.byWidgetPredicate(
-        (w) => w is Semantics && w.properties.label == 'local.mp4',
-      ),
-    );
+    await tester.longPress(find.text('local.mp4'));
     await tester.pumpAndSettle();
     expect(find.text('열기'), findsOneWidget);
     await tester.tap(find.text('앱에서 재생'));
@@ -1307,11 +1424,7 @@ void main() {
     await start(tester);
     await tester.tap(find.text('파일').last);
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byWidgetPredicate(
-        (w) => w is Semantics && w.properties.label == 'portrait.mp4',
-      ),
-    );
+    await tester.tap(find.text('portrait.mp4'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('1080p 30fps'));
     expect(find.text('1080p 30fps'), findsOneWidget);
@@ -1331,6 +1444,7 @@ void main() {
     await start(tester);
     await tester.tap(find.text('설정').last);
     await tester.pumpAndSettle();
+    await settingsGroup(tester, '저장 및 정리');
     expect(find.text('이전 완료 · 새 위치'), findsOneWidget);
     expect(find.text('찾을 수 없는 2개 항목은 기존 위치의 기록으로 유지했습니다.'), findsOneWidget);
   });
@@ -1344,10 +1458,10 @@ void main() {
     await start(tester);
     await tester.tap(find.text('설정').last);
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('파일 날짜'), 300);
+    await settingsGroup(tester, '저장 및 정리');
     await tester.tap(find.text('파일 날짜'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('플랫폼 게시 시각'));
+    await tester.tap(find.text('게시 시각'));
     await tester.pumpAndSettle();
     expect(calls.singleWhere((c) => c.method == 'settingsSet').arguments, {
       'key': 'fileDate',

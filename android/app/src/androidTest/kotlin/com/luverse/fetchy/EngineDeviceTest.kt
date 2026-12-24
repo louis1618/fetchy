@@ -25,7 +25,7 @@ class EngineDeviceTest {
     @Test fun bundledEngineInitializes() {
         val info = engine().info()
         assertEquals(info.toString(), "ready", info.optString("status"))
-        assertEquals("2026.08.19", info.getString("ytDlp"))
+        assertEquals("2026.11.23", info.getString("ytDlp"))
         assertTrue(info.getBoolean("quickjs")); assertTrue(info.getBoolean("ffmpeg"))
     }
     @Test fun directMediaDownloadAndPublish() {
