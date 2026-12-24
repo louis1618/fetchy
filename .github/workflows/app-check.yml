@@ -75,7 +75,7 @@ jobs:
       fail-fast: false
       matrix:
         api: [36]
-        set: [files, x, instagram, social, engine, login]
+        set: [files, x, instagram, social, engine, login, posts]
         include:
           - { api: 33, set: x }
           - { api: 33, set: instagram }

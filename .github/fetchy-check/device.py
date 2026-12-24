@@ -17,6 +17,10 @@ SETS = {
                ('pinterest-photo', 'https://www.pinterest.com/pin/858146903966145189/'), ('bluesky-photo', 'https://bsky.app/profile/bsky.app/post/3kh5rarr3gn2n'),
                ('linkedin-video', 'https://www.linkedin.com/posts/the-mathworks_2_what-is-mathworks-cloud-center-activity-7151241570371948544-4Gu7'),
                ('naver-tv', 'https://tv.naver.com/v/67838091')],
+    'posts': [('threads-photos', 'https://www.threads.com/@zuck/post/DhD-7YKEjlC'), ('threads-video', 'https://www.threads.com/@zuck/post/Dgps-VkkfXs'),
+              ('naver-blog', 'https://m.blog.naver.com/naverofficial/224499872449'), ('naver-cafe', 'https://cafe.naver.com/joonggonara/1140019999'),
+              ('reddit-video', 'https://www.reddit.com/r/videos/comments/6rrwyj/that_small_heart_attack/'), ('reddit-gallery', 'https://www.reddit.com/gallery/hrrh23'),
+              ('telegram-photo', 'https://t.me/telegram/458'), ('imgur', 'https://imgur.com/A61SaA1'), ('rumble', 'https://rumble.com/vdmum1-moose-the-dog-helps-girls-dig-a-snow-fort.html')],
     # The sign-in pages are opened first, without signing in.
     'login': [('x-video', 'https://x.com/perrypumas/status/1065692031626829824'), ('ig-reel', 'https://www.instagram.com/reel/DaupWjVARQ_/'),
                         ('ig-photo', 'https://www.instagram.com/p/BoHk1haB5tM/'), ('tiktok-video', 'https://www.tiktok.com/@memezar/video/7449708266168274208'),

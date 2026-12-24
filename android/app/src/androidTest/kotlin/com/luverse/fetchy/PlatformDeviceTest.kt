@@ -95,7 +95,7 @@ class PlatformDeviceTest {
         assertTrue("Push scripts/check_post_photos.py before this test", script.isFile)
         val work = File(context.cacheDir, "photo-python-check/${UUID.randomUUID()}").apply { mkdirs() }
         try {
-            for (name in listOf("fetchy_photos.py", "fetchy_instagram_story.py")) context.assets.open(name).use { input -> File(work, name).outputStream().use { output -> input.copyTo(output) } }
+            for (name in listOf("fetchy_photos.py", "fetchy_posts.py", "fetchy_instagram_story.py")) context.assets.open(name).use { input -> File(work, name).outputStream().use { output -> input.copyTo(output) } }
             val root = File(context.noBackupFilesDir, "youtubedl-android")
             val builder = ProcessBuilder(File(context.applicationInfo.nativeLibraryDir, "libpython.so").path, script.path,
                 File(root, "yt-dlp/fetchy-modules").path, work.path).redirectErrorStream(true)

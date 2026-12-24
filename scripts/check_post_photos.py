@@ -37,7 +37,7 @@ BaseBlueskyIE._get_service_endpoint = lambda *a: 'https://pds.bsky.social'
 with tempfile.TemporaryDirectory() as directory:
     target = Path(directory) / 'instagram/yt_dlp_plugins/extractor'
     target.mkdir(parents=True)
-    for source, module in [('fetchy_instagram_story.py', 'fetchy_story.py'), ('fetchy_photos.py', 'fetchy_photos.py')]:
+    for source, module in [('fetchy_instagram_story.py', 'fetchy_story.py'), ('fetchy_photos.py', 'fetchy_photos.py'), ('fetchy_posts.py', 'fetchy_posts.py')]:
         shutil.copyfile(assets / source, target / module)
     results = {}
     for label, url in {

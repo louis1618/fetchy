@@ -81,7 +81,8 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             }
             bundledHash = digest.digest().joinToString("") { "%02x".format(it) }
             BundledPython.install(context, target, bundledHash)
-            for ((asset, module) in mapOf("fetchy_instagram_story.py" to "fetchy_story.py", "fetchy_photos.py" to "fetchy_photos.py")) {
+            for ((asset, module) in mapOf("fetchy_instagram_story.py" to "fetchy_story.py", "fetchy_photos.py" to "fetchy_photos.py",
+                "fetchy_posts.py" to "fetchy_posts.py")) {
                 val extractor = File(context.noBackupFilesDir, "fetchy-extractors/instagram/yt_dlp_plugins/extractor/$module")
                 val code = context.assets.open(asset).use { it.readBytes() }
                 if (!extractor.isFile || !extractor.readBytes().contentEquals(code)) {

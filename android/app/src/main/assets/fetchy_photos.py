@@ -21,8 +21,10 @@ def original_photo(identifier, url, width=None, height=None, title=None, ext=Non
     return {
         'id': str(identifier), 'title': title or str(identifier), 'thumbnail': url,
         'fetchy_original_image': True,
+        # Some hosts answer a browser-like Accept header with a page around the photo.
+        'http_headers': {'Accept': '*/*'},
         'formats': [{'format_id': 'fetchy-image', 'url': url, 'width': width, 'height': height,
-                     'ext': ext or determine_ext(url, default_ext='jpg'), 'vcodec': 'none', 'acodec': 'none'}],
+                     'ext': (ext or determine_ext(url, default_ext='jpg')).lower(), 'vcodec': 'none', 'acodec': 'none'}],
     }
 
 
@@ -155,6 +157,10 @@ class BlueskyIE(BaseBlueskyIE, plugin_name='fetchy-post-photos'):
 
 
 class RedditIE(BaseRedditIE, plugin_name='fetchy-post-photos'):
+    def _real_initialize(self):
+        # The visitor session costs a request and is only needed when the embed has nothing.
+        pass
+
     def _download_json(self, *args, **kwargs):
         result = super()._download_json(*args, **kwargs)
         if isinstance(result, list):
@@ -162,6 +168,10 @@ class RedditIE(BaseRedditIE, plugin_name='fetchy-post-photos'):
         return result
 
     def _real_extract(self, url):
+        # The embed is one quick page and still answers where Reddit refuses its API to visitors.
+        if not self._get_cookies('https://www.reddit.com/').get('reddit_session') and (post := self._embed(url)):
+            return post
+        super()._real_initialize()
         self._fetchy_post = None
         try:
             info = super()._real_extract(url)
@@ -177,6 +187,34 @@ class RedditIE(BaseRedditIE, plugin_name='fetchy-post-photos'):
         elif info and info.get('_type') == 'playlist':
             photos.extend(info.get('entries') or [])
         return self.playlist_result(photos, self._fetchy_post['id'], self._fetchy_post.get('title'))
+
+    def _embed(self, url):
+        slug, post_id = self._match_valid_url(url).group('slug', 'id')
+        # Any community name finds the post, but one has to be there.
+        slug = slug if '/comments/' in slug else f'r/reddit/{slug}'
+        for _ in range(2):
+            page = self._download_webpage(f'https://embed.reddit.com/{slug}/', post_id, fatal=False) or ''
+            if '<h1' in page:
+                break
+        title = unescapeHTML(self._search_regex(
+            (r'<a[^>]+slot="title"[^>]*>\s*([^<]+)', r'<h[12][^>]*>\s*([^<]+)', r'\bpost-title="([^"]+)'), page, 'title', default='')).strip() or post_id
+        if video := self._search_regex(r'https://(?:cf\.)?v\.redd\.it/([a-z0-9]+)/HLSPlaylist', page, 'video', default=None):
+            formats = self._extract_m3u8_formats(f'https://v.redd.it/{video}/HLSPlaylist.m3u8', post_id, 'mp4', m3u8_id='hls', fatal=False)
+            formats += self._extract_mpd_formats(f'https://v.redd.it/{video}/DASHPlaylist.mpd', post_id, mpd_id='dash', fatal=False)
+            packaged = self._parse_json(unescapeHTML(self._search_regex(
+                r'packaged-media-json="([^"]+)', page, 'files', default='{}')), post_id, fatal=False)
+            for item in traverse_obj(packaged, ('playbackMp4s', 'permutations', ..., 'source', {dict})):
+                size = item.get('dimensions') or {}
+                formats.append({'format_id': f'mp4-{size.get("height")}', 'url': item['url'], 'ext': 'mp4', 'width': size.get('width'),
+                                'height': size.get('height'), 'tbr': float_or_none(item.get('bitrateBps'), 1000)})
+            if formats:
+                return {'id': post_id, 'title': title, 'formats': formats,
+                        'thumbnail': unescapeHTML(self._search_regex(
+                            r'<img[^>]+src="([^"]+)"[^>]+slot="poster"', page, 'thumbnail', default='')) or None,
+                        'duration': traverse_obj(packaged, ('playbackMp4s', 'duration'))}
+        names = re.findall(r'src="https://(?:(?:cf\.)?preview|i)\.redd\.it/(?:[^"/?]*-v0-)?([a-z0-9]{10,}\.(?:jpe?g|png|gif|webp))', page)
+        photos = [original_photo(name.split('.')[0], f'https://i.redd.it/{name}', title=title) for name in dict.fromkeys(names)]
+        return self.playlist_result(photos, post_id, title) if photos else None
 
     def _photos(self):
         data = self._fetchy_post or {}
