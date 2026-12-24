@@ -13,9 +13,19 @@ PKG = 'com.luverse.fetchy'
 DONE = {'completed', 'failed', 'canceled'}
 W3 = 'https://www.w3schools.com/html/'
 SETS = {
+    'social': [('tiktok-video', 'https://www.tiktok.com/@memezar/video/7449708266168274208'), ('facebook-reel', 'https://www.facebook.com/reel/1195289147628387'),
+               ('pinterest-photo', 'https://www.pinterest.com/pin/858146903966145189/'), ('bluesky-photo', 'https://bsky.app/profile/bsky.app/post/3kh5rarr3gn2n'),
+               ('linkedin-video', 'https://www.linkedin.com/posts/the-mathworks_2_what-is-mathworks-cloud-center-activity-7151241570371948544-4Gu7'),
+               ('naver-tv', 'https://tv.naver.com/v/67838091')],
+    # Cookies saved from the sign-in screen without signing in: visitor cookies only.
+    'visitor-cookies': [('x-video', 'https://x.com/perrypumas/status/1065692031626829824'), ('ig-reel', 'https://www.instagram.com/reel/DaupWjVARQ_/'),
+                        ('ig-photo', 'https://www.instagram.com/p/BoHk1haB5tM/'), ('tiktok-video', 'https://www.tiktok.com/@memezar/video/7449708266168274208'),
+                        ('facebook-reel', 'https://www.facebook.com/reel/1195289147628387')],
     'files': [('direct-video', W3 + 'mov_bbb.mp4'), ('direct-image', W3 + 'pic_trulli.jpg')],
-    'x': [('x-video', 'https://x.com/perrypumas/status/1065692031626829824'), ('x-photos', 'https://x.com/perrypumas/status/894001459754180609')],
-    'instagram': [('ig-reel', 'https://www.instagram.com/reel/DaupWjVARQ_/'), ('ig-photo', 'https://www.instagram.com/p/BoHk1haB5tM/')],
+    'x': [('x-video', 'https://x.com/perrypumas/status/1065692031626829824'), ('x-photos', 'https://x.com/perrypumas/status/894001459754180609'),
+          ('x-gif', 'https://x.com/GrimboGrim/status/1839019491835129889'), ('x-mixed-video2', 'https://x.com/carrotsprout_/status/1577924293023133696/video/2')],
+    'instagram': [('ig-reel', 'https://www.instagram.com/reel/DaupWjVARQ_/'), ('ig-photo', 'https://www.instagram.com/p/BoHk1haB5tM/'),
+                  ('ig-share', 'https://www.instagram.com/share/reel/BARSSL4rTu')],
     'engine': [('youtube-video', 'https://www.youtube.com/watch?v=jNQXAC9IVRw'), ('streamable', 'https://streamable.com/dnd1')],
     'basic': [
         ('direct-video', W3 + 'mov_bbb.mp4'),
@@ -46,8 +56,20 @@ def shot(name):
     (OUT / f'{name}.png').write_bytes(adb('exec-out', 'screencap', '-p', binary=True))
 
 
+LAST = {}
+
+
+def picture(name):
+    # Small copy in the log: only public test pages are ever on this screen.
+    src = OUT / f'{name}.png'
+    p = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(src), '-vf', 'scale=300:-1', '-q:v', '12', '/tmp/s.jpg'], capture_output=True)
+    if p.returncode == 0:
+        import base64
+        print(f'PIC {name} ' + base64.b64encode(Path('/tmp/s.jpg').read_bytes()).decode(), flush=True)
+
+
 def ui():
-    sh('rm -f /sdcard/ui.xml; uiautomator dump --compressed /sdcard/ui.xml', 25)
+    LAST['dump'] = sh('rm -f /sdcard/ui.xml; uiautomator dump --compressed /sdcard/ui.xml', 25).strip()
     raw = sh('cat /sdcard/ui.xml')
     try:
         root = ET.fromstring(raw[raw.index('<?xml'):])
@@ -83,7 +105,7 @@ def records(kind):
 
 
 def dialogs(rows):
-    if b := find(rows, 'Allow', '허용', 'While using'):
+    if b := next((r for r in rows if r['text'] in ('Allow', '허용')), None):
         tap(b)
         return True
 
@@ -105,12 +127,12 @@ def media(job, case):
 def one(case, url):
     before = {j['id'] for j in records('jobs')}
     adb('logcat', '-c')
-    sh('am force-stop ' + PKG) if case.startswith('cold-') else None
     start = time.time()
-    sh(f"am start -W -n {PKG}/.ShareActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT {shlex.quote(url)}")
+    started = sh(f"am start -W -n {PKG}/.ShareActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT {shlex.quote(url)}")
     row = {'id': case, 'url': url, 'step': 'analysis', 'ok': False}
+    row['started'] = ' '.join(started.split())[-160:]
     texts = []
-    while time.time() - start < 75:
+    while time.time() - start < 60:
         rows = ui()
         if dialogs(rows):
             continue
@@ -123,13 +145,17 @@ def one(case, url):
         if any(t.startswith('다시 시도') for t in texts) and '확인하고 있어요' not in ' '.join(texts) and '지연' not in ' '.join(texts):
             row['screen'] = texts
             shot(case + '-failed')
+            picture(case + '-failed')
             sh('input keyevent BACK')
             row['log'] = logs()
             return row
         time.sleep(1)
     else:
         row['screen'] = texts
+        row['dump'] = LAST['dump'][-160:]
+        row['focus'] = sh('dumpsys activity activities | grep -E "topResumedActivity|ResumedActivity" | head -2').strip()
         shot(case + '-stuck')
+        picture(case + '-stuck')
         row['log'] = logs()
         return row
     limit = time.time() + 150
@@ -147,6 +173,7 @@ def one(case, url):
         row.update(ok=True, step='saved', files=[media(j, case) for j in jobs])
     else:
         shot(case + '-end')
+        picture(case + '-end')
     row['log'] = logs()
     return row
 
@@ -154,7 +181,7 @@ def one(case, url):
 def logs():
     pid = sh('pidof ' + PKG).strip().split(' ')[0]
     text = adb('logcat', '-d', '-v', 'time')
-    keep = [l for l in text.splitlines() if re.search(r'Fetchy|AndroidRuntime|FATAL|youtubedl|avc: +denied.*fetchy|linker|libpython', l) and (not pid or pid in l or 'Fetchy' in l or 'fetchy' in l)]
+    keep = [l for l in text.splitlines() if 'avc:' not in l and 'AppsList' not in l and 'MediaProvider' not in l and re.search(r'Fetchy(?!$)|AndroidRuntime|FATAL|youtubedl|avc: +denied.*fetchy|linker|libpython', l) and (not pid or pid in l or 'Fetchy' in l or 'fetchy' in l)]
     return [re.sub(r'https?://\S+', '[URL]', l)[:260] for l in keep][-25:]
 
 
@@ -175,12 +202,29 @@ def main():
     shot('home')
     print('home', [r['text'][:40] for r in ui()][:14], flush=True)
     sh('input keyevent HOME')
+    if sys.argv[2] == 'visitor-cookies':
+        for site in ('x', 'instagram', 'tiktok', 'facebook'):
+            sh(f'am start -W -n {PKG}/.WebLoginActivity --es platform {site}')
+            time.sleep(12)
+            rows = ui()
+            print('login-screen', site, [r['text'][:60] for r in rows][:8], flush=True)
+            if b := find(rows, 'Save cookies', 'SAVE COOKIES'):
+                tap(b); time.sleep(3)
+            print('login-after', site, [r['text'][:80] for r in ui()][:3], sh(f'ls /data/data/{PKG}/no_backup/fetchy-cookies').split(), flush=True)
+            sh('input keyevent BACK')
     results = []
-    for case, url in SETS[sys.argv[2]]:
+    for n, (case, url) in enumerate(SETS[sys.argv[2]]):
+        # Every link starts from a closed app, so one stuck screen cannot spoil the next.
+        if n:
+            sh('am force-stop ' + PKG); time.sleep(2)
         r = one(case, url)
         results.append(r)
         print('DEV ' + json.dumps(r, ensure_ascii=False), flush=True)
         (OUT / 'device.json').write_text(json.dumps(results, ensure_ascii=False, indent=1))
+    # The same direct file twice without closing the app in between.
+    if sys.argv[2] == 'files':
+        r = one('second-share-open-app', W3 + 'mov_bbb.mp4')
+        print('DEV ' + json.dumps(r, ensure_ascii=False), flush=True)
     print('settings', json.dumps({k: v for s in records('settings') for k, v in s.items()}, ensure_ascii=False))
     print('engine-files', sh(f'ls -la /data/data/{PKG}/no_backup /data/data/{PKG}/no_backup/youtubedl-android /data/data/{PKG}/no_backup/youtubedl-android/yt-dlp')[:1500])
     (OUT / 'logcat.txt').write_text('\n'.join(logs()))
