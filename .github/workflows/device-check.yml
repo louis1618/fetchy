@@ -8,6 +8,8 @@ permissions:
 concurrency:
   group: download-check-device
   cancel-in-progress: true
+env:
+  ANDROID_AVD_HOME: /home/runner/avd
 jobs:
   released-app:
     runs-on: ubuntu-latest
@@ -27,8 +29,9 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           IMG="system-images;android-${{ matrix.api }};google_apis;x86_64"
           yes 2>/dev/null | sdkmanager --install emulator platform-tools "$IMG" >/dev/null || true
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n t -k "$IMG" -d pixel_6 --force
-          echo "disk.dataPartition.size=6G" >> ~/.android/avd/t.avd/config.ini
+          echo "disk.dataPartition.size=6G" >> "$ANDROID_AVD_HOME/t.avd/config.ini"
           wait
       - name: Run the released app
         run: |
