@@ -52,6 +52,8 @@ class MediaUrlTest {
         assertEquals("Twitch", mediaPlatform(URI("https://player.twitch.tv/?video=123&parent=example.org")))
         assertEquals("KakaoTV", mediaPlatform(URI("https://play-tv.kakao.com/embed/player/cliplink/123@my")))
         assertEquals("Web page", mediaPlatform(URI("https://example.com/post/123")))
+        for (url in listOf("https://clip.naver.com/contents?serviceType=CLIP&seedMediaId=BB4464D802711CCCC512ED51FD7A4A9AC4E9",
+            "https://m.naver.com/shorts/?seedMediaId=D061B557B30FF5EB072BB21FA7062EFA1C02&serviceType=NTV")) assertEquals(url, "Naver TV", mediaPlatform(URI(url)))
         for (url in listOf("https://youtube.com/playlist?list=PLexample", "https://instagram.com/user/", "https://tiktok.com/@user", "https://x.com/user", "https://reddit.com/r/test/", "https://pinterest.com/user/board/", "https://soundcloud.com/user/sets", "https://mixcloud.com/user/uploads/", "https://bandcamp.com/album/example", "https://rumble.com/videos")) {
             try { mediaPlatform(URI(url)); fail("Collection route must not be added: $url") }
             catch (_: IllegalArgumentException) { }

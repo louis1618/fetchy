@@ -284,7 +284,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
 
     /** Share links hold a token instead of the post address; the site redirects to the real one. */
     private fun resolveShared(uri: URI, a: Active): URI {
-        fun shared(link: URI) = link.host == "v.douyin.com" || (mediaPlatform(link) == "Instagram" && link.path.startsWith("/share/"))
+        fun shared(link: URI) = link.host in setOf("v.douyin.com", "naver.me") || (mediaPlatform(link) == "Instagram" && link.path.startsWith("/share/"))
         if (!shared(uri)) return uri
         val connection = connect(uri.toString(), JSONObject().put("User-Agent", "Mozilla/5.0"), a, 3000)
         try {

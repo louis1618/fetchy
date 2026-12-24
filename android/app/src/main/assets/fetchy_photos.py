@@ -1,11 +1,17 @@
 """Original photos from one post. Never infer downloadable media from OG/poster images."""
-from urllib.parse import urlencode, urlparse
+import re
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from yt_dlp.extractor.bluesky import BlueskyIE as BaseBlueskyIE
+from yt_dlp.extractor.common import InfoExtractor
+from yt_dlp.extractor.naver import NaverIE as BaseNaverIE
 from yt_dlp.extractor.pinterest import PinterestIE as BasePinterestIE
 from yt_dlp.extractor.reddit import RedditIE as BaseRedditIE
 from yt_dlp.extractor.tiktok import TikTokIE as BaseTikTokIE
-from yt_dlp.utils import ExtractorError, determine_ext, mimetype2ext, unescapeHTML, variadic
+from yt_dlp.utils import (
+    ExtractorError, determine_ext, float_or_none, int_or_none, mimetype2ext, parse_iso8601, unescapeHTML, url_or_none,
+    variadic,
+)
 from yt_dlp.utils.traversal import traverse_obj
 
 
@@ -61,6 +67,67 @@ class PinterestIE(BasePinterestIE, plugin_name='fetchy-original-pins'):
         if image and (photo := original_photo(data['id'], image.get('url'), image.get('width'), image.get('height'), info.get('title'))):
             info.update(photo)
         return info
+
+
+def naver_clip(ie, video_id, media_id, service):
+    """Naver TV pages became clip viewer pages; their public card lists the original MP4 files."""
+    body = ie._download_json(
+        'https://creatorhub-api.naver.com/api/v9.0/clipviewer/card', video_id, headers={'Referer': 'https://m.naver.com/'},
+        query={'seedType': 'SPECIFIC', 'serviceType': service, 'seedMediaId': media_id, 'mediaType': 'SHORT_FORM',
+               'deviceType': 'html5_mo'}, expected_status=403)
+    content = traverse_obj(body, ('body', 'card', 'content', {dict})) or {}
+    if (content.get('mediaId') or '').upper() != media_id.upper():
+        return None
+    formats = []
+    # Each quality is offered both as one MP4 and as stream pieces; only the MP4 is the original file.
+    for item in traverse_obj(content, (
+            'vod', 'playback', 'MPD', ..., 'Period', ..., 'AdaptationSet',
+            lambda _, v: v['@mimeType'] == 'video/mp4', 'Representation', ..., {dict})):
+        if url := traverse_obj(item, ('BaseURL', 0, {url_or_none})):
+            codecs = (item.get('@codecs') or '').split(',')
+            formats.append({
+                'format_id': item.get('@id'), 'url': url, 'ext': 'mp4',
+                'width': int_or_none(item.get('@width')), 'height': int_or_none(item.get('@height')),
+                'fps': float_or_none(item.get('@frameRate')), 'tbr': float_or_none(item.get('@bandwidth'), scale=1000),
+                'vcodec': codecs[0] or None, 'acodec': codecs[1] if len(codecs) > 1 else None,
+            })
+    if not formats:
+        return None
+    return {
+        'id': video_id, 'title': (content.get('title') or content.get('description') or video_id).strip(),
+        'formats': formats, 'description': content.get('description'),
+        'thumbnail': url_or_none(content.get('thumbnailImageUrl')),
+        'duration': float_or_none(traverse_obj(content, ('videoQuality', 'duration'))),
+        'timestamp': parse_iso8601(content.get('publishedTime')),
+        'uploader': traverse_obj(content, ('channel', 'channelName'), ('profile', 'nickname')),
+        'uploader_url': traverse_obj(content, ('channel', 'homePcUrl'), ('profile', 'endUrl')),
+    }
+
+
+class NaverIE(BaseNaverIE, plugin_name='fetchy-clip-viewer'):
+    def _real_extract(self, url):
+        video_id = self._match_id(url)
+        page = self._request_webpage(f'https://tv.naver.com/v/{video_id}', video_id)
+        query = parse_qs(urlparse(page.url).query)
+        if media_id := traverse_obj(query, ('seedMediaId', 0)):
+            if info := naver_clip(self, video_id, media_id, traverse_obj(query, ('serviceType', 0)) or 'NTV'):
+                return info
+        # A missing video stays on its own page without being sent to a viewer.
+        raise ExtractorError('Naver video not found or unavailable', expected=True)
+
+
+class NaverClipIE(InfoExtractor):
+    _VALID_URL = r'https?://(?:clip\.naver\.com/contents|m\.naver\.com/shorts)(?:/(?P<id>[0-9A-Fa-f]{20,}))?/?(?:\?|$)'
+
+    def _real_extract(self, url):
+        query = parse_qs(urlparse(url).query)
+        media_id = self._match_valid_url(url).group('id') or traverse_obj(query, (('seedMediaId', 'mediaId'), 0), get_all=False)
+        if not media_id or not re.fullmatch(r'[0-9A-Fa-f]{20,}', media_id):
+            raise ExtractorError('Naver clip ID not found', expected=True)
+        for service in filter(None, dict.fromkeys((traverse_obj(query, ('serviceType', 0)), 'CLIP', 'NTV'))):
+            if info := naver_clip(self, media_id, media_id, service):
+                return info
+        raise ExtractorError('Naver clip not found or unavailable', expected=True)
 
 
 class BlueskyIE(BaseBlueskyIE, plugin_name='fetchy-post-photos'):
