@@ -1,106 +1,62 @@
 part of '../main.dart';
 
-extension _FetchyBrowser on _FetchyAppState {
-  void openBrowser(String start) {
+/// Lets a web page inside a sheet take its own drags.
+final _webGestures = <Factory<OneSequenceGestureRecognizer>>{
+  Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+};
+
+extension _Browser on _FetchyAppState {
+  Future<void> openBrowser(String start) async {
     FocusManager.instance.primaryFocus?.unfocus();
-    redraw(() {
-      browserStart = start;
-      browserSelection = false;
-    });
+    await openPage<void>((context) => _BrowserPage(app: this, start: start));
   }
-
-  Widget browserShell(BuildContext context) {
-    final selecting = browserSelection;
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (selecting && !didPop && !busy) closeBrowserSelection();
-      },
-      child: IndexedStack(
-        index: selecting ? 1 : 0,
-        sizing: StackFit.expand,
-        children: [
-          _BrowserPage(
-            initialUrl: browserStart!,
-            active: !selecting,
-            inspect: (post) async => asMap(
-              await bridge.call('analyze', {'url': post, 'remember': false}),
-            ),
-            cancel: () => unawaited(invoke('cancelAnalysis')),
-            onExternal: (target) => invoke('openUrl', {'url': target}),
-            onLogin: (platform) => invoke('cookiesLogin', {
-              'platform': platform,
-              'returnResult': true,
-            }),
-            onChoose: (result) => redraw(() {
-              folderId = null;
-              applyAnalysis(result);
-              browserSelection = true;
-            }),
-            onClose: () => redraw(() => browserStart = null),
-          ),
-          if (selecting)
-            Scaffold(
-              appBar: AppBar(
-                leading: BackButton(
-                  onPressed: busy ? null : closeBrowserSelection,
-                ),
-                title: const Text('저장하기'),
-              ),
-              body: SafeArea(
-                bottom: false,
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 560),
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-                      children: [selectionBody(context)],
-                    ),
-                  ),
-                ),
-              ),
-              bottomNavigationBar: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                  child: saveButton(),
-                ),
-              ),
-            )
-          else
-            const SizedBox.shrink(),
-        ],
-      ),
-    );
-  }
-
-  void closeBrowserSelection() => redraw(() {
-    browserSelection = false;
-    analysis = null;
-    selected.clear();
-  });
 }
 
+class _Address extends StatelessWidget {
+  const _Address(this.host, {this.onTap, this.secure = false});
+  final String host;
+  final VoidCallback? onTap;
+  final bool secure;
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Tone.of(context).panel,
+    borderRadius: BorderRadius.circular(14),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 44),
+        padding: const EdgeInsets.symmetric(horizontal: 13),
+        child: Row(
+          spacing: 7,
+          children: [
+            Icon(
+              secure ? Icons.lock_outline_rounded : Icons.public_rounded,
+              size: 16,
+            ),
+            Expanded(
+              child: Text(
+                host,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Browse Instagram or Pinterest; the bar below offers whatever post is open.
 class _BrowserPage extends StatefulWidget {
-  const _BrowserPage({
-    required this.initialUrl,
-    required this.active,
-    required this.inspect,
-    required this.cancel,
-    required this.onExternal,
-    required this.onLogin,
-    required this.onChoose,
-    required this.onClose,
-  });
-
-  final String initialUrl;
-  final bool active;
-  final Future<Map<String, dynamic>> Function(String) inspect;
-  final VoidCallback cancel;
-  final Future<dynamic> Function(String) onExternal;
-  final Future<dynamic> Function(String) onLogin;
-  final ValueChanged<Map<String, dynamic>> onChoose;
-  final VoidCallback onClose;
-
+  const _BrowserPage({required this.app, required this.start});
+  final _FetchyAppState app;
+  final String start;
   @override
   State<_BrowserPage> createState() => _BrowserPageState();
 }
@@ -110,13 +66,15 @@ class _BrowserPageState extends State<_BrowserPage> {
   Timer? debounce;
   String? page;
   String? post;
-  String? error;
-  bool needsLogin = false;
+  Problem? problem;
   bool loading = true;
   bool pageFailed = false;
   bool detecting = false;
   int revision = 0;
   Map<String, dynamic>? result;
+
+  _FetchyAppState get app => widget.app;
+  Service get service => serviceOf(null, page ?? widget.start);
 
   Future<void> attach(int id) async {
     final view = channel = MethodChannel('com.luverse.fetchy/browser/$id');
@@ -125,51 +83,49 @@ class _BrowserPageState extends State<_BrowserPage> {
       if (call.method == 'page') {
         final state = asMap(call.arguments);
         final candidate = state['post'] as String?;
-        final current = state['url'] as String?;
         setState(() {
-          page = current ?? page;
+          page = state['url'] as String? ?? page;
           loading = state['loading'] == true;
           pageFailed = state['failed'] == true;
         });
-        if (candidate != post) {
-          replacePost(candidate);
-        }
+        if (candidate != post) inspect(candidate);
       } else if (call.method == 'external' && call.arguments is String) {
         await offerExternal(call.arguments as String);
       }
     });
-    await view.invokeMethod<bool>('load', widget.initialUrl);
+    await view.invokeMethod<bool>('load', widget.start);
   }
 
-  void replacePost(String? candidate) {
+  void inspect(String? candidate) {
     final ticket = ++revision;
     debounce?.cancel();
-    if (detecting) widget.cancel();
+    if (detecting) unawaited(app.invoke('cancelAnalysis'));
     setState(() {
       post = candidate;
       result = null;
-      error = null;
-      needsLogin = false;
+      problem = null;
       detecting = candidate != null;
     });
     if (candidate == null) return;
-    debounce = Timer(const Duration(milliseconds: 360), () async {
+    debounce = Timer(const Duration(milliseconds: 300), () async {
       try {
-        final value = await widget.inspect(candidate);
+        final value = asMap(
+          await app.bridge.call('analyze', {
+            'url': candidate,
+            'remember': false,
+          }),
+        );
+        if (mounted && ticket == revision) setState(() => result = value);
+      } catch (error) {
         if (!mounted || ticket != revision) return;
-        setState(() => result = value);
-      } on PlatformException catch (failure) {
-        if (!mounted || ticket != revision) return;
-        setState(() {
-          needsLogin = const {
-            'login_required',
-            'bot_check',
-          }.contains(failure.code);
-          error = failure.message ?? '미디어를 확인하지 못했어요.';
-        });
-      } catch (_) {
-        if (!mounted || ticket != revision) return;
-        setState(() => error = '미디어를 확인하지 못했어요.');
+        setState(
+          () => problem = problemFor(
+            error is PlatformException ? error.code : 'operation',
+            service,
+            message: error is PlatformException ? error.message : null,
+            signedIn: app.loginState(service.login) == 'valid',
+          ),
+        );
       } finally {
         if (mounted && ticket == revision) setState(() => detecting = false);
       }
@@ -178,248 +134,236 @@ class _BrowserPageState extends State<_BrowserPage> {
 
   Future<void> back() async {
     if (await channel?.invokeMethod<bool>('back') != true && mounted) {
-      widget.onClose();
+      Navigator.pop(context);
     }
   }
 
   Future<void> offerExternal(String target) async {
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('외부에서 열기'),
-        content: Text(Uri.tryParse(target)?.host ?? ''),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('취소'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('열기'),
-          ),
-        ],
-      ),
-    );
-    if (accepted == true && mounted) await widget.onExternal(target);
-  }
-
-  Future<void> connectLogin() async {
-    final host = Uri.tryParse(page ?? widget.initialUrl)?.host ?? '';
-    final platform = host == 'instagram.com' || host.endsWith('.instagram.com')
-        ? 'instagram'
-        : 'pinterest';
-    if (await widget.onLogin(platform) != true || !mounted) return;
-    if (post != null) {
-      replacePost(post);
-    } else {
-      await channel?.invokeMethod<void>('reload');
+    if (await app.confirm(
+          '다른 앱으로 열까요?',
+          Uri.tryParse(target)?.host ?? '',
+          yes: '열기',
+          no: '취소',
+          danger: false,
+        ) &&
+        mounted) {
+      await app.openSite(target);
     }
   }
 
+  Future<void> signIn() async {
+    if (!await app.signIn(service, continuing: post != null) || !mounted) {
+      return;
+    }
+    await channel?.invokeMethod<void>('reload');
+    if (post != null) inspect(post);
+  }
+
   Future<void> changeAddress() async {
-    var input = page ?? widget.initialUrl;
-    final target = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            0,
-            20,
-            MediaQuery.viewInsetsOf(context).bottom + 16,
-          ),
-          child: TextFormField(
-            initialValue: input,
-            autofocus: true,
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.go,
-            onChanged: (value) => input = value,
-            onFieldSubmitted: (value) => Navigator.pop(context, value.trim()),
-            decoration: InputDecoration(
-              labelText: '주소',
-              suffixIcon: IconButton(
-                tooltip: '열기',
-                onPressed: () => Navigator.pop(context, input.trim()),
-                icon: const Icon(Icons.arrow_forward_rounded),
-              ),
-            ),
-          ),
-        ),
-      ),
+    final text = await app.askText(
+      '주소 바꾸기',
+      '주소',
+      initial: page ?? widget.start,
+      action: '열기',
     );
-    if (target == null || !mounted) return;
-    final address = target.contains('://') ? target : 'https://$target';
+    if (text == null || !mounted) return;
+    final address = text.contains('://') ? text : 'https://$text';
     final uri = Uri.tryParse(address);
     if (uri == null ||
         uri.host.isEmpty ||
         !{'http', 'https'}.contains(uri.scheme)) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('올바른 주소를 입력해 주세요.')));
-      return;
+      return app.say('주소를 다시 확인해 주세요.');
     }
     if (await channel?.invokeMethod<bool>('load', address) != true && mounted) {
       await offerExternal(address);
     }
   }
 
+  Future<void> menu() async {
+    final current = page ?? widget.start;
+    final action = await app.menuSheet(service.name, [
+      ('login', '로그인', Icons.person_outline_rounded, null),
+      ('reload', '새로고침', Icons.refresh_rounded, null),
+      ('address', '주소 바꾸기', Icons.edit_outlined, null),
+      ('copy', '주소 복사', Icons.copy_rounded, null),
+      ('external', '다른 앱으로 열기', Icons.open_in_new_rounded, null),
+    ]);
+    switch (action) {
+      case 'login':
+        await signIn();
+      case 'reload':
+        await channel?.invokeMethod<void>('reload');
+      case 'address':
+        await changeAddress();
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: current));
+        app.say('주소를 복사했어요.');
+      case 'external':
+        await app.openSite(current);
+    }
+  }
+
+  Future<void> choose() async {
+    app.redraw(() {
+      app.epoch++;
+      app.link = post!;
+      app.copied = false;
+      app.folderId = null;
+      app.preview = app.problem = null;
+      app.batch = [];
+      app.offer(result!);
+    });
+    await app.openReceive();
+    // Closing without saving leaves no card behind in the library.
+    if (app.stage == Stage.ready) app.dropLink();
+  }
+
   @override
   void dispose() {
     debounce?.cancel();
-    if (detecting) widget.cancel();
+    if (detecting) unawaited(app.invoke('cancelAnalysis'));
     channel?.setMethodCallHandler(null);
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final current = page ?? widget.initialUrl;
-    final host = Uri.tryParse(current)?.host ?? '';
+  String get found {
     final assets = asMaps(result?['assets']);
     int total(String kind) => assets
         .where(
-          (asset) =>
-              asMaps(asset['formats'])
-                  .any((format) => (format['kind'] ?? asset['kind']) == kind),
+          (a) =>
+              asMaps(a['formats']).any((f) => (f['kind'] ?? a['kind']) == kind),
         )
         .length;
     final photos = total('image');
     final videos = total('video');
-    final count = [
+    return [
       if (photos > 0) '사진 $photos장',
       if (videos > 0) '영상 $videos개',
-    ].join(' · ');
-    final scheme = Theme.of(context).colorScheme;
+    ].join(', ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = Tone.of(context);
+    final host = (Uri.tryParse(page ?? widget.start)?.host ?? '').replaceFirst(
+      'www.',
+      '',
+    );
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && widget.active) unawaited(back());
+        if (!didPop) unawaited(back());
       },
       child: Scaffold(
-        appBar: AppBar(
-          titleSpacing: 0,
-          leading: BackButton(onPressed: back),
-          title: InkWell(
-            onTap: changeAddress,
-            borderRadius: BorderRadius.circular(12),
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 46),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.language_rounded, size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      host,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelLarge,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            PopupMenuButton<String>(
-              tooltip: '브라우저 메뉴',
-              onSelected: (action) async {
-                if (action == 'close') {
-                  widget.onClose();
-                } else if (action == 'copy') {
-                  await Clipboard.setData(ClipboardData(text: current));
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(
-                      context,
-                    ).showSnackBar(const SnackBar(content: Text('링크를 복사했어요.')));
-                  }
-                } else if (action == 'login') {
-                  await connectLogin();
-                } else if (action == 'reload') {
-                  await channel?.invokeMethod<void>('reload');
-                } else {
-                  await widget.onExternal(current);
-                }
-              },
-              itemBuilder: (context) => const [
-                PopupMenuItem(value: 'login', child: Text('로그인 연결')),
-                PopupMenuItem(value: 'reload', child: Text('새로고침')),
-                PopupMenuItem(value: 'copy', child: Text('링크 복사')),
-                PopupMenuItem(value: 'external', child: Text('외부에서 열기')),
-                PopupMenuItem(value: 'close', child: Text('브라우저 닫기')),
-              ],
-            ),
-          ],
-        ),
-        body: Column(
-          children: [
-            if (loading) const LinearProgressIndicator(minHeight: 2),
-            Expanded(
-              child: AndroidView(
-                viewType: 'com.luverse.fetchy/browser',
-                onPlatformViewCreated: attach,
-              ),
-            ),
-          ],
-        ),
-        bottomNavigationBar: SafeArea(
-          minimum: EdgeInsets.fromLTRB(
-            18,
-            post == null && !pageFailed ? 0 : 8,
-            18,
-            8,
-          ),
-          child: count.isNotEmpty && !detecting && error == null
-              ? FilledButton.icon(
-                  onPressed: () => widget.onChoose(result!),
-                  icon: const Icon(Icons.download_outlined, size: 20),
-                  label: Text(count),
-                )
-              : detecting
-              ? const ListTile(
-                  leading: SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                  title: Text('미디어 확인 중'),
-                )
-              : error != null
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+                child: Row(
+                  spacing: 6,
                   children: [
-                    Text(error!, textAlign: TextAlign.center),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      children: [
-                        if (needsLogin)
-                          TextButton(
-                            onPressed: connectLogin,
-                            child: const Text('로그인 연결'),
-                          ),
-                        TextButton(
-                          onPressed: () => replacePost(post),
-                          child: const Text('다시 확인'),
-                        ),
-                      ],
+                    IconButton(
+                      tooltip: '브라우저 닫기',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                    Expanded(child: _Address(host, onTap: changeAddress)),
+                    IconButton(
+                      tooltip: '더보기',
+                      onPressed: menu,
+                      icon: const Icon(Icons.more_vert_rounded),
                     ),
                   ],
-                )
-              : pageFailed
-              ? OutlinedButton(
-                  onPressed: () => channel?.invokeMethod<void>('reload'),
-                  child: const Text('페이지 다시 열기'),
-                )
-              : post != null
-              ? const ListTile(
-                  title: Text('저장할 미디어가 없어요', textAlign: TextAlign.center),
-                )
-              : const SizedBox.shrink(),
+                ),
+              ),
+              PageLine(loading),
+              Expanded(
+                child: AndroidView(
+                  viewType: 'com.luverse.fetchy/browser',
+                  onPlatformViewCreated: attach,
+                  gestureRecognizers: _webGestures,
+                ),
+              ),
+            ],
+          ),
+        ),
+        bottomNavigationBar: ColoredBox(
+          color: tone.ground,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              child: status(context),
+            ),
+          ),
         ),
       ),
+    );
+  }
+
+  Widget status(BuildContext context) {
+    final tone = Tone.of(context);
+    Widget line(Widget mark, String title, [String? detail]) => Row(
+      spacing: 12,
+      children: [
+        mark,
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (detail != null)
+                Text(
+                  detail,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.4,
+                    color: tone.muted,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (detecting) return line(FillDrop(service), '이 글을 확인하는 중');
+    if (problem case final what?) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 10,
+        children: [
+          line(Drop(service, glyph: Glyph.no), what.title, what.detail),
+          Btn(
+            what.fix == Fix.login ? what.action : '다시 확인',
+            () => what.fix == Fix.login ? signIn() : inspect(post),
+            look: Look.blue,
+          ),
+        ],
+      );
+    }
+    if (found.isNotEmpty) {
+      return Btn(
+        '$found 저장하기',
+        choose,
+        look: Look.lime,
+        icon: Icons.arrow_downward_rounded,
+      );
+    }
+    if (pageFailed) {
+      return Btn('페이지 다시 열기', () => channel?.invokeMethod<void>('reload'));
+    }
+    return line(
+      Drop(service, look: DropLook.hollow, width: 20),
+      post == null ? '글을 열면 여기에서 바로 저장할 수 있어요' : '이 글에는 저장할 것이 없어요',
     );
   }
 }

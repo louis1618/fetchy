@@ -20,17 +20,6 @@ List<Map<String, dynamic>> asMaps(dynamic value) => value is List
     ? value.whereType<Map>().map(asMap).toList()
     : <Map<String, dynamic>>[];
 
-String bytesLabel(dynamic value) {
-  final bytes = value is num ? value.toDouble() : 0.0;
-  if (bytes <= 0) return '크기 미정';
-  if (bytes < 1024) return '${bytes.toInt()} B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
-}
-
 const defaultSettings = <String, dynamic>{
   'quality': 1080,
   'audioFormat': 'm4a',

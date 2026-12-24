@@ -2,149 +2,1197 @@ import 'dart:async';
 
 import 'package:fetchy/main.dart';
 import 'package:fetchy/native_bridge.dart';
+import 'package:fetchy/problems.dart';
+import 'package:fetchy/ui/components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+const link = 'https://example.com/video';
+
+Map<String, dynamic> post(
+  List<Map<String, dynamic>> assets, {
+  String platform = 'youtube',
+}) => {
+  'sourceUrl': link,
+  'platform': platform,
+  'title': '여행 기록',
+  'assets': assets,
+};
+
+final clip = {
+  'id': 'asset',
+  'title': '바다',
+  'kind': 'video',
+  'formats': [
+    {
+      'id': 'v1',
+      'label': '1080p',
+      'height': 1080,
+      'kind': 'video',
+      'ext': 'mp4',
+      'sizeBytes': 24000000,
+      'needsMerge': true,
+    },
+    {'id': 'v2', 'label': '720p', 'height': 720, 'kind': 'video', 'ext': 'mp4'},
+    {'id': 'a1', 'label': '오디오', 'kind': 'audio', 'ext': 'm4a'},
+  ],
+};
+
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  final messenger = binding.defaultBinaryMessenger;
   final calls = <MethodCall>[];
-  var shared = '';
-  var failAnalyze = false;
-  var failEnsureRoot = false;
-  Completer<void>? snapshotGate;
-  Completer<dynamic>? analysisGate;
-  Completer<dynamic>? previewGate;
-  final snapshot = <String, dynamic>{
-    'jobs': [],
-    'folders': [],
-    'files': [],
-    'settings': {'rootUri': 'content://test/root', 'rootName': 'Fetchy'},
-    'cookies': [],
-    'engine': {},
-  };
-  final analysis = {
-    'sourceUrl': 'https://example.com/video',
-    'platform': 'youtube',
-    'title': '여행 기록',
-    'assets': [
-      {
-        'id': 'asset',
-        'title': '바다',
-        'kind': 'video',
-        'formats': [
-          {
-            'id': 'v1',
-            'label': '1080p',
-            'height': 1080,
-            'kind': 'video',
-            'ext': 'mp4',
-            'sizeBytes': 1024,
-            'needsMerge': true,
-          },
-          {
-            'id': 'v2',
-            'label': '720p',
-            'height': 720,
-            'kind': 'video',
-            'ext': 'mp4',
-          },
-          {'id': 'a1', 'label': '오디오', 'kind': 'audio', 'ext': 'm4a'},
-        ],
-      },
-    ],
-  };
+
+  /// Answers that differ from "nothing"; an [Exception] is thrown instead.
+  final answers = <String, dynamic>{};
+  late Map<String, dynamic> snapshot;
 
   setUp(() {
     calls.clear();
-    snapshot['folders'] = [];
-    snapshot['files'] = [];
-    snapshot['jobs'] = [];
-    snapshot['recentLinks'] = [];
-    snapshot['cookies'] = [];
-    snapshot['cookiePlatforms'] = [];
-    snapshot['loginStates'] = [];
-    snapshot['storageMigration'] = {};
-    snapshot['settings'] = {
-      'rootUri': 'content://test/root',
-      'rootName': 'Fetchy',
-      'onboarded': true,
+    // Drops and waves loop forever; the app holds them still for this setting.
+    binding.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    snapshot = {
+      'jobs': [],
+      'folders': [],
+      'files': [],
+      'recentLinks': [],
+      'cookies': [],
+      'cookiePlatforms': [],
+      'loginStates': [],
+      'storageMigration': {},
+      'engine': {},
+      'settings': {
+        'rootUri': 'content://test/root',
+        'rootName': 'Fetchy',
+        'onboarded': true,
+      },
     };
-    shared = '';
-    failAnalyze = false;
-    failEnsureRoot = false;
-    snapshotGate = null;
-    analysisGate = null;
-    previewGate = null;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(NativeBridge.methods, (call) async {
-          calls.add(call);
-          switch (call.method) {
-            case 'snapshot':
-              await snapshotGate?.future;
-              return snapshot;
-            case 'initialShare':
-              return shared.isEmpty ? null : shared;
-            case 'ensureRoot':
-              if (failEnsureRoot) {
-                throw PlatformException(
-                  code: 'storage',
-                  message: '저장소를 사용할 수 없습니다.',
-                );
-              }
-              snapshot['settings'] = {
-                ...asMap(snapshot['settings']),
-                'rootUri': 'content://com.luverse.fetchy.documents/tree/fetchy',
-                'rootName': 'Fetchy',
-              };
-              return null;
-            case 'folderCreate':
-              return {'id': 'created-folder'};
-            case 'analyze':
-              if (analysisGate != null) return analysisGate!.future;
-              if (failAnalyze) {
-                throw PlatformException(
-                  code: 'analysis',
-                  message: '지원하지 않는 링크입니다.',
-                );
-              }
-              return analysis;
-            case 'preview':
-              return previewGate?.future;
-            default:
-              return null;
-          }
-        });
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-          const MethodChannel('com.luverse.fetchy/events'),
-          (_) async => null,
-        );
+    answers
+      ..clear()
+      ..addAll({
+        'analyze': post([clip]),
+        'enqueue': ['j1'],
+        'folderCreate': {'id': 'created-folder'},
+      });
+    messenger.setMockMethodCallHandler(NativeBridge.methods, (call) async {
+      calls.add(call);
+      if (call.method == 'snapshot') {
+        final gate = answers['snapshot'];
+        if (gate is Completer) await gate.future;
+        return snapshot;
+      }
+      if (call.method == 'ensureRoot' && answers['ensureRoot'] == null) {
+        snapshot['settings'] = {
+          ...asMap(snapshot['settings']),
+          'rootUri': 'content://com.luverse.fetchy.documents/tree/fetchy',
+        };
+      }
+      final answer = answers[call.method];
+      if (answer is Exception) throw answer;
+      return answer is Completer ? answer.future : answer;
+    });
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.luverse.fetchy/events'),
+      (_) async => null,
+    );
   });
 
   tearDown(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(NativeBridge.methods, null);
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-          const MethodChannel('com.luverse.fetchy/events'),
-          null,
-        );
+    binding.platformDispatcher.clearAccessibilityFeaturesTestValue();
+    messenger.setMockMethodCallHandler(NativeBridge.methods, null);
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.luverse.fetchy/events'),
+      null,
+    );
+    messenger.setMockMethodCallHandler(SystemChannels.platform, null);
   });
 
+  Map<String, dynamic> sent(String method) =>
+      asMap(calls.lastWhere((c) => c.method == method).arguments);
+  int count(String method) => calls.where((c) => c.method == method).length;
+  Map<String, dynamic> selected() =>
+      asMaps(sent('enqueue')['selections']).single;
+
+  void screen(WidgetTester tester, Size size) {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+  }
+
   Future<void> start(WidgetTester tester) async {
-    await tester.binding.setSurfaceSize(const Size(400, 1000));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    screen(tester, const Size(400, 1000));
     await tester.pumpWidget(const FetchyApp());
     await tester.pumpAndSettle();
   }
 
-  Future<void> settingsGroup(WidgetTester tester, String group) async {
-    await tester.tap(find.text(group));
+  Future<void> publish(WidgetTester tester, Map<String, dynamic> change) async {
+    snapshot.addAll(change);
+    await messenger.handlePlatformMessage(
+      'com.luverse.fetchy/events',
+      const StandardMethodCodec().encodeSuccessEnvelope(snapshot),
+      (_) {},
+    );
     await tester.pumpAndSettle();
   }
 
-  test('native map conversion and byte labels', () {
+  Future<void> tap(WidgetTester tester, dynamic target) async {
+    final finder = target is Finder ? target : find.text('$target').last;
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
+
+  Finder saveButton() => find.textContaining('저장하기');
+
+  /// Starts the window over other apps with [analysis] ready to save.
+  Future<void> share(WidgetTester tester, [Map<String, dynamic>? analysis]) {
+    answers['initialShare'] = link;
+    if (analysis != null) answers['analyze'] = analysis;
+    return start(tester);
+  }
+
+  Future<void> viewChannel(
+    String type,
+    void Function(MethodChannel channel, MethodCall call) onCall,
+    void Function(MethodChannel) onCreate,
+  ) async {
+    const views = MethodChannel('flutter/platform_views');
+    MethodChannel? channel;
+    messenger.setMockMethodCallHandler(views, (call) async {
+      if (call.method == 'resize') {
+        final size = asMap(call.arguments);
+        return {'width': size['width'], 'height': size['height']};
+      }
+      if (call.method != 'create') return null;
+      final made = channel = MethodChannel(
+        'com.luverse.fetchy/$type/${asMap(call.arguments)['id']}',
+      );
+      messenger.setMockMethodCallHandler(made, (call) async {
+        onCall(made, call);
+        return call.method == 'load';
+      });
+      onCreate(made);
+      return 1;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(views, null);
+      if (channel != null) messenger.setMockMethodCallHandler(channel!, null);
+    });
+  }
+
+  Future<void> native(MethodChannel channel, String method, dynamic args) =>
+      messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+        (_) {},
+      );
+
+  group('checking a link', () {
+    testWidgets('the picture and title appear before saving is possible', (
+      tester,
+    ) async {
+      final analysis = answers['analyze'] = Completer<dynamic>();
+      answers['preview'] = {'title': '빠른 미리보기', 'platform': 'YouTube'};
+      await share(tester);
+      expect(find.text('빠른 미리보기'), findsOneWidget);
+      expect(find.text('YouTube에서 확인하는 중'), findsOneWidget);
+      expect(saveButton(), findsNothing);
+      analysis.complete(post([clip]));
+      await tester.pumpAndSettle();
+      expect(find.text('여행 기록'), findsOneWidget);
+      expect(find.text('저장하기 · 24 MB'), findsOneWidget);
+      expect(count('enqueue'), 0);
+    });
+
+    testWidgets('a slow check keeps running; retry comes after a failure', (
+      tester,
+    ) async {
+      final analysis = answers['analyze'] = Completer<dynamic>();
+      answers['preview'] = {'title': '미리보기 유지', 'platform': 'YouTube'};
+      await share(tester);
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.textContaining('계속 확인하고 있어요'), findsOneWidget);
+      expect(find.text('원본 열기'), findsOneWidget);
+      expect(find.text('다시 시도'), findsNothing);
+      expect(find.text('미리보기 유지'), findsOneWidget);
+      analysis.completeError(PlatformException(code: 'analysis_timeout'));
+      await tester.pumpAndSettle();
+      expect(find.text('YouTube에서 답이 오지 않아요'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      answers['analyze'] = post([clip]);
+      await tap(tester, '다시 시도');
+      expect(saveButton(), findsOneWidget);
+    });
+
+    testWidgets('a late preview cannot replace the finished check', (
+      tester,
+    ) async {
+      final preview = answers['preview'] = Completer<dynamic>();
+      await share(tester);
+      preview.complete({'title': '늦은 미리보기', 'platform': 'YouTube'});
+      await tester.pumpAndSettle();
+      expect(find.text('늦은 미리보기'), findsNothing);
+      expect(find.text('여행 기록'), findsOneWidget);
+    });
+
+    testWidgets('putting a link away ignores its late answers', (tester) async {
+      final analysis = answers['analyze'] = Completer<dynamic>();
+      final preview = answers['preview'] = Completer<dynamic>();
+      answers['copiedLink'] = link;
+      await start(tester);
+      await tap(tester, find.byTooltip('이 링크 치우기'));
+      analysis.complete(post([clip]));
+      preview.complete({'title': '이전 요청'});
+      await tester.pumpAndSettle();
+      expect(count('cancelAnalysis'), 1);
+      expect(find.text('여행 기록'), findsNothing);
+      expect(find.text('이전 요청'), findsNothing);
+      expect(find.text('첫 링크를 넣어 보세요'), findsOneWidget);
+    });
+
+    testWidgets('typing something else asks for a link; an error has one fix', (
+      tester,
+    ) async {
+      await start(tester);
+      await tap(tester, find.byTooltip('링크 직접 입력, 최근 링크'));
+      await tester.enterText(find.byType(TextField), 'ht tp');
+      await tap(tester, '확인하기');
+      expect(count('analyze'), 1, reason: 'https:// is added for people');
+      answers['analyze'] = PlatformException(code: 'unsupported');
+      await tap(tester, find.byTooltip('링크 직접 입력, 최근 링크'));
+      await tester.enterText(find.byType(TextField), link);
+      await tap(tester, '확인하기');
+      expect(find.text('글 하나의 링크가 필요해요'), findsOneWidget);
+    });
+
+    testWidgets('pasting reads the clipboard once and says when it is empty', (
+      tester,
+    ) async {
+      String? text;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => call.method == 'Clipboard.getData' && text != null
+            ? {'text': text}
+            : null,
+      );
+      await start(tester);
+      await tap(tester, '링크 붙여넣기');
+      expect(find.textContaining('복사한 링크가 없어요'), findsOneWidget);
+      text = '이거 봐 $link 재밌어';
+      await tap(tester, '링크 붙여넣기');
+      expect(sent('analyze'), {'url': link});
+      expect(saveButton(), findsOneWidget);
+    });
+
+    testWidgets('a copied link is ready when the app opens', (tester) async {
+      answers['copiedLink'] = link;
+      await start(tester);
+      expect(find.text('방금 복사한 링크예요'), findsOneWidget);
+      expect(find.text('저장하기 · 24 MB'), findsOneWidget);
+    });
+
+    testWidgets('a recent link is checked with its original address', (
+      tester,
+    ) async {
+      snapshot['recentLinks'] = [
+        {'title': '기록된 링크', 'sourceUrl': link, 'platform': 'youtube'},
+      ];
+      await start(tester);
+      await tap(tester, find.byTooltip('링크 직접 입력, 최근 링크'));
+      await tap(tester, '기록된 링크');
+      expect(sent('analyze'), {'url': link});
+    });
+
+    testWidgets('sharing checks before the snapshot but keeps the quality', (
+      tester,
+    ) async {
+      snapshot['settings'] = {...asMap(snapshot['settings']), 'quality': 720};
+      final gate = answers['snapshot'] = Completer<void>();
+      answers['initialShare'] = link;
+      await tester.pumpWidget(const FetchyApp());
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(count('analyze'), 1);
+      gate.complete();
+      await tester.pumpAndSettle();
+      await tap(tester, saveButton());
+      expect(selected()['formatId'], 'v2');
+    });
+  });
+
+  group('choosing and saving', () {
+    testWidgets('the best source at the default quality wins', (tester) async {
+      Map<String, dynamic> format(String id, int height, [int bitrate = 0]) => {
+        'id': id,
+        'height': height,
+        'bitrate': bitrate,
+        'kind': 'video',
+        'ext': 'mp4',
+      };
+      final cases = {
+        'full': [
+          format('embed', 0),
+          {...format('preview', 1080, 500000), 'directUrl': link},
+          format('full', 1080, 2100000),
+          format('over-limit', 2160, 5000000),
+        ],
+        'resolved': [
+          format('manifest', 1080),
+          {...format('resolved', 1080), 'ext': 'mkv', 'directSources': []},
+        ],
+        'automatic': [
+          format('original', 0),
+          {...format('automatic', 0), 'automatic': true},
+        ],
+        'smallest': [format('large', 4320), format('smallest', 2160)],
+      };
+      for (final entry in cases.entries) {
+        await tester.pumpWidget(const SizedBox());
+        await share(
+          tester,
+          post([
+            {'id': 'asset', 'kind': 'video', 'formats': entry.value},
+          ]),
+        );
+        await tap(tester, saveButton());
+        expect(selected()['formatId'], entry.key);
+      }
+      expect(count('analyze'), cases.length);
+    });
+
+    testWidgets('sharpest is taken when that is the default', (tester) async {
+      snapshot['settings'] = {...asMap(snapshot['settings']), 'quality': 0};
+      await share(tester);
+      await tap(tester, saveButton());
+      expect(selected()['formatId'], 'v1');
+    });
+
+    testWidgets('a quality step or an exact format can be chosen', (
+      tester,
+    ) async {
+      final many = {
+        ...clip,
+        'formats': [
+          ...clip['formats'] as List,
+          {'id': 'v0', 'height': 2160, 'kind': 'video', 'ext': 'webm'},
+          {'id': 'v3', 'height': 480, 'kind': 'video', 'ext': 'mp4'},
+        ],
+      };
+      await share(tester, post([many]));
+      expect(find.text('가장 선명'), findsOneWidget);
+      expect(find.text('기본'), findsOneWidget);
+      await tap(tester, '4K');
+      await tap(tester, saveButton());
+      expect(selected()['formatId'], 'v0');
+      await tester.pumpWidget(const SizedBox());
+      await share(tester, post([many]));
+      await tap(tester, '화질 전부 보기');
+      await tap(tester, '720p');
+      await tap(tester, '적용');
+      await tap(tester, saveButton());
+      expect(sent('enqueue')['selections'], [
+        {'assetId': 'asset', 'formatId': 'v2', 'kind': 'video', 'ext': 'mp4'},
+      ]);
+    });
+
+    testWidgets('sound only sends sound; going back restores the video', (
+      tester,
+    ) async {
+      await share(tester);
+      await tap(tester, '소리만');
+      await tap(tester, saveButton());
+      expect(sent('enqueue')['analysis'], post([clip]));
+      expect(sent('enqueue')['selections'], [
+        {'assetId': 'asset', 'formatId': 'a1', 'kind': 'audio', 'ext': 'm4a'},
+      ]);
+      await tester.pumpWidget(const SizedBox());
+      await share(tester);
+      await tap(tester, '소리만');
+      await tap(tester, '영상');
+      await tap(tester, saveButton());
+      expect(selected()['kind'], 'video');
+    });
+
+    testWidgets('photos are all chosen and can be left out one by one', (
+      tester,
+    ) async {
+      final photos = [
+        for (var i = 0; i < 3; i++)
+          {
+            'id': 'image-$i',
+            'kind': 'image',
+            'formats': [
+              {'id': 'original-$i', 'kind': 'image', 'ext': 'jpg'},
+            ],
+          },
+      ];
+      final music = {
+        'id': 'music',
+        'kind': 'audio',
+        'formats': [
+          {'id': 'photo-audio', 'kind': 'audio', 'ext': 'mp3'},
+        ],
+      };
+      await share(tester, post([...photos, music], platform: 'tiktok'));
+      expect(find.text('3개 저장하기'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('2번 사진'));
+      await tester.pumpAndSettle();
+      expect(find.text('3개 중 2개 골랐어요'), findsOneWidget);
+      await tap(tester, '2개 저장하기');
+      expect(asMaps(sent('enqueue')['selections']).map((s) => s['assetId']), [
+        'image-0',
+        'image-2',
+      ]);
+      // The music of a photo post is its own choice, never an extra file.
+      await tester.pumpWidget(const SizedBox());
+      await share(tester, post([...photos, music], platform: 'tiktok'));
+      await tap(tester, '소리만');
+      await tap(tester, saveButton());
+      expect(selected(), {
+        'assetId': 'music',
+        'formatId': 'photo-audio',
+        'kind': 'audio',
+        'ext': 'mp3',
+      });
+    });
+
+    testWidgets('leaving everything out disables saving', (tester) async {
+      Map<String, dynamic> photo(int i) => {
+        'id': '$i',
+        'kind': 'image',
+        'formats': [
+          {'id': '$i', 'kind': 'image', 'ext': 'jpg'},
+        ],
+      };
+      await share(tester, post([photo(1), photo(2)]));
+      await tap(tester, '모두 빼기');
+      await tap(tester, '받을 것을 골라 주세요');
+      expect(count('enqueue'), 0);
+    });
+
+    testWidgets('captions go along only when chosen', (tester) async {
+      await share(
+        tester,
+        post([
+          {
+            ...clip,
+            'subtitles': [
+              {'language': 'ko', 'name': '한국어', 'automatic': false},
+              {'language': 'en', 'name': 'English', 'automatic': true},
+            ],
+          },
+        ]),
+      );
+      await tap(tester, '자세히');
+      await tap(tester, '자막');
+      await tap(tester, 'VTT');
+      await tap(tester, '한국어');
+      await tap(tester, saveButton());
+      expect(sent('enqueue')['subtitle'], {
+        'language': 'ko',
+        'automatic': false,
+        'format': 'vtt',
+      });
+    });
+
+    testWidgets('title, artist and album can be changed for sound', (
+      tester,
+    ) async {
+      await share(tester);
+      await tap(tester, '소리만');
+      await tap(tester, '자세히');
+      await tap(tester, '제목·가수·앨범');
+      await tester.enterText(find.byType(TextField).at(1), '아티스트');
+      await tap(tester, '적용');
+      await tap(tester, saveButton());
+      expect(sent('enqueue')['audioTags'], {
+        'title': '바다',
+        'artist': '아티스트',
+        'album': '',
+      });
+    });
+
+    testWidgets('the folder of the service is named, another can be picked', (
+      tester,
+    ) async {
+      snapshot['folders'] = [
+        {'id': 'x', 'name': '내 X 폴더', 'platform': 'X'},
+        {'id': 'trip', 'name': '여행'},
+      ];
+      snapshot['settings'] = {
+        ...asMap(snapshot['settings']),
+        'platformFolders': true,
+      };
+      await share(tester, post([clip], platform: 'X (Twitter)'));
+      expect(find.text('내 X 폴더'), findsOneWidget);
+      await tap(tester, '저장할 곳');
+      await tap(tester, '여행');
+      await tap(tester, saveButton());
+      expect(sent('enqueue')['folderId'], 'trip');
+    });
+
+    testWidgets('the first save prepares storage without a picker', (
+      tester,
+    ) async {
+      snapshot['settings'] = {};
+      answers['copiedLink'] = link;
+      await start(tester);
+      await tap(tester, saveButton());
+      expect(count('chooseRoot'), 0);
+      expect(count('ensureRoot'), 1);
+      expect(
+        calls.indexWhere((c) => c.method == 'ensureRoot'),
+        lessThan(calls.indexWhere((c) => c.method == 'enqueue')),
+      );
+    });
+
+    testWidgets('a storage problem keeps the choices', (tester) async {
+      snapshot['settings'] = {};
+      answers['copiedLink'] = link;
+      answers['ensureRoot'] = PlatformException(code: 'storage_permission');
+      await start(tester);
+      await tap(tester, saveButton());
+      expect(count('ensureRoot'), 1);
+      expect(count('enqueue'), 0);
+      expect(find.text('저장하기 · 24 MB'), findsOneWidget);
+    });
+
+    testWidgets('one button shows progress, then done, then leaves', (
+      tester,
+    ) async {
+      answers['copiedLink'] = link;
+      answers['enqueue'] = ['a', 'b'];
+      await start(tester);
+      await tap(tester, saveButton());
+      await publish(tester, {
+        'jobs': [
+          {'id': 'a', 'state': 'completed', 'title': 'A', 'progress': 100},
+          {'id': 'b', 'state': 'downloading', 'title': 'B', 'progress': 50},
+        ],
+      });
+      expect(find.textContaining('받는 중 75%'), findsOneWidget);
+      await publish(tester, {
+        'jobs': [
+          {'id': 'a', 'state': 'completed', 'title': 'A', 'progress': 100},
+          {'id': 'b', 'state': 'completed', 'title': 'B', 'progress': 100},
+        ],
+      });
+      expect(find.text('저장했어요'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('저장했어요'), findsNothing);
+      expect(find.text('여행 기록'), findsNothing);
+    });
+
+    testWidgets('a failed save says why and starts the same record again', (
+      tester,
+    ) async {
+      await share(tester);
+      await tap(tester, saveButton());
+      await publish(tester, {
+        'jobs': [
+          {
+            'id': 'j1',
+            'state': 'failed',
+            'platform': 'youtube',
+            'errorCode': 'network',
+            'progress': 40,
+          },
+        ],
+      });
+      expect(find.text('연결이 끊겼어요'), findsOneWidget);
+      expect(find.textContaining('40%까지 받아 뒀어요'), findsOneWidget);
+      await tap(tester, '이어서 받기');
+      expect(sent('command'), {'id': 'j1', 'action': 'retry'});
+    });
+
+    testWidgets('the window over other apps closes through native', (
+      tester,
+    ) async {
+      await share(tester);
+      expect(
+        tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+        Colors.transparent,
+      );
+      await tap(tester, saveButton());
+      expect(find.text('창을 닫아도 계속 받아요'), findsOneWidget);
+      await tap(tester, '보관함 열기');
+      expect(sent('finishShare'), {'open': true});
+      await tap(tester, find.byTooltip('닫기'));
+      expect(count('finishShare'), 2);
+      expect(count('analyze'), 1);
+    });
+  });
+
+  group('library and history', () {
+    testWidgets('progress fills the tile; the job can be paused and resumed', (
+      tester,
+    ) async {
+      await start(tester);
+      Map<String, dynamic> job(String state) => {
+        'id': 'j',
+        'title': '진행 작업',
+        'platform': 'youtube',
+        'kind': 'video',
+        'state': state,
+        'progress': 42,
+      };
+      await publish(tester, {
+        'jobs': [job('downloading')],
+      });
+      expect(find.text('42%'), findsOneWidget);
+      await tap(tester, '42%');
+      await tap(tester, '잠깐 멈추기');
+      expect(sent('command'), {'id': 'j', 'action': 'pause'});
+      await publish(tester, {
+        'jobs': [job('paused')],
+      });
+      await tap(tester, '계속 받기');
+      expect(sent('command'), {'id': 'j', 'action': 'resume'});
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a waiting job says why and can start now', (tester) async {
+      snapshot['jobs'] = [
+        {
+          'id': 'wait',
+          'title': '대기 검증',
+          'state': 'queued',
+          'progress': 0,
+          'queueReason': 'Wi-Fi 연결을 기다리는 중',
+        },
+      ];
+      await start(tester);
+      await tap(tester, find.text('기다림'));
+      expect(find.textContaining('Wi-Fi 연결을 기다리는 중'), findsOneWidget);
+      await tap(tester, '지금 받기');
+      expect(sent('command'), {'id': 'wait', 'action': 'resume'});
+    });
+
+    testWidgets('failures are announced and fixed from the history', (
+      tester,
+    ) async {
+      snapshot['jobs'] = [
+        {
+          'id': 'f',
+          'title': '실패한 글',
+          'state': 'failed',
+          'platform': 'instagram',
+          'sourceUrl': 'https://www.instagram.com/p/1/',
+          'errorCode': 'media_missing',
+          'progress': 0,
+        },
+      ];
+      await start(tester);
+      expect(find.text('1개를 못 받았어요'), findsOneWidget);
+      await tap(tester, '해결하기');
+      await tap(tester, '원본 열어 보기');
+      expect(sent('openUrl'), {'url': 'https://www.instagram.com/p/1/'});
+      await tap(tester, find.byTooltip('더보기'));
+      await tap(tester, '기록 지우기');
+      expect(sent('command'), {'id': 'f', 'action': 'deleteRecord'});
+    });
+
+    testWidgets('files are grouped, filtered, searched and starred by id', (
+      tester,
+    ) async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      snapshot['files'] = [
+        {
+          'id': 'v',
+          'name': '바다.mp4',
+          'mime': 'video/mp4',
+          'savedAt': now,
+          'platform': 'youtube',
+        },
+        {
+          'id': 'p',
+          'name': '산.jpg',
+          'mime': 'image/jpeg',
+          'savedAt': now - 86400000 * 400,
+          'platform': 'instagram',
+          'favorite': true,
+        },
+      ];
+      final video = find.bySemanticsLabel(RegExp('바다.mp4'));
+      final photo = find.bySemanticsLabel(RegExp('산.jpg'));
+      await start(tester);
+      expect(find.text('오늘'), findsOneWidget);
+      await tap(tester, '사진');
+      expect(video, findsNothing);
+      await tap(tester, '즐겨찾기');
+      expect(photo, findsOneWidget);
+      await tester.longPress(photo);
+      await tester.pumpAndSettle();
+      await tap(tester, '즐겨찾기 빼기');
+      expect(sent('favorite'), {'kind': 'files', 'id': 'p', 'value': false});
+      await tap(tester, '전체');
+      await tap(tester, find.byTooltip('이름으로 찾기'));
+      await tester.enterText(find.byType(TextField), '바다');
+      await tester.pumpAndSettle();
+      expect(video, findsOneWidget);
+      expect(photo, findsNothing);
+    });
+
+    testWidgets('a file that is gone can still be cleared away', (
+      tester,
+    ) async {
+      snapshot['files'] = [
+        {
+          'id': 'gone',
+          'name': 'gone.mp4',
+          'mime': 'video/mp4',
+          'missing': true,
+        },
+      ];
+      await start(tester);
+      await tester.longPress(find.bySemanticsLabel(RegExp('gone.mp4')));
+      await tester.pumpAndSettle();
+      await tap(tester, '지우기');
+      await tap(tester, '지우기');
+      expect(sent('fileDelete'), {'id': 'gone'});
+    });
+
+    testWidgets('a video plays in place and shows its details', (tester) async {
+      final view = <String>[];
+      late MethodChannel player;
+      await viewChannel(
+        'player',
+        (_, call) => view.add(call.method),
+        (channel) => player = channel,
+      );
+      snapshot['files'] = [
+        {
+          'id': 'portrait',
+          'name': 'portrait.mp4',
+          'mime': 'video/mp4',
+          'width': 1080,
+          'height': 1920,
+          'fps': 30,
+          'duration': 61,
+        },
+      ];
+      await start(tester);
+      await tester.tap(find.bySemanticsLabel(RegExp('portrait.mp4')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+      await tester.pump();
+      await tester.pump();
+      await native(player, 'state', {
+        'ready': true,
+        'playing': true,
+        'position': 5000,
+        'length': 61000,
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('0:05'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.pause_rounded), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(view, contains('pause'));
+      await tap(tester, '정보');
+      expect(find.text('1080p 30fps'), findsOneWidget);
+      await tap(tester, '다른 앱으로 열기');
+      expect(sent('fileOpen'), {'id': 'portrait'});
+    });
+  });
+
+  group('folders', () {
+    testWidgets('making one, moving a file back to the default place', (
+      tester,
+    ) async {
+      snapshot['files'] = [
+        {'id': 'file', 'name': 'clip.mp4', 'mime': 'video/mp4'},
+      ];
+      await start(tester);
+      await tap(tester, '폴더');
+      await tap(tester, '새 폴더');
+      await tester.enterText(find.byType(TextField), '여행');
+      await tester.pump();
+      await tap(tester, '만들기');
+      expect(sent('folderCreate'), {'name': '여행', 'color': 0xff1d4ed8});
+      await tap(tester, find.text('보관함').first);
+      await tester.longPress(find.bySemanticsLabel(RegExp('clip.mp4')));
+      await tester.pumpAndSettle();
+      await tap(tester, '다른 폴더로 옮기기');
+      await tap(tester, '기본 저장 위치');
+      expect(sent('fileMove'), {'id': 'file'});
+    });
+
+    testWidgets('a folder inside a folder keeps its parent', (tester) async {
+      snapshot['folders'] = [
+        {'id': 'parent', 'name': '모음', 'parentId': null},
+      ];
+      await start(tester);
+      await tap(tester, '폴더');
+      await tap(tester, '모음');
+      expect(find.text('빈 폴더예요'), findsOneWidget);
+      await tap(tester, find.byTooltip('안에 폴더 만들기'));
+      await tester.enterText(find.byType(TextField), '여행');
+      await tester.pump();
+      await tap(tester, find.bySemanticsLabel('색 3'));
+      await tap(tester, '만들기');
+      expect(sent('folderCreate'), {
+        'name': '여행',
+        'parentId': 'parent',
+        'color': 0xffb8386a,
+      });
+    });
+
+    testWidgets('storage is prepared before the first folder', (tester) async {
+      snapshot['settings'] = {'onboarded': true};
+      await start(tester);
+      await tap(tester, '폴더');
+      await tap(tester, '새 폴더');
+      expect(count('ensureRoot'), 1);
+      expect(count('chooseRoot'), 0);
+      expect(find.text('만들기'), findsOneWidget);
+    });
+
+    testWidgets('the menu acts on the right folder; deleting asks first', (
+      tester,
+    ) async {
+      snapshot['folders'] = [
+        {'id': 'a', 'name': '가', 'favorite': true},
+        {'id': 'b', 'name': '나'},
+      ];
+      await start(tester);
+      await tap(tester, '폴더');
+      await tap(tester, find.byTooltip('가 폴더 관리'));
+      await tap(tester, '즐겨찾기 빼기');
+      expect(sent('favorite'), {'kind': 'folders', 'id': 'a', 'value': false});
+      await tap(tester, find.byTooltip('나 폴더 관리'));
+      await tap(tester, '폴더 지우기');
+      expect(count('folderDelete'), 0);
+      await tap(tester, '지우기');
+      expect(sent('folderDelete'), {'id': 'b'});
+    });
+
+    testWidgets('a folder removed elsewhere returns to the list', (
+      tester,
+    ) async {
+      snapshot['folders'] = [
+        {'id': 'gone', 'name': '여행'},
+      ];
+      await start(tester);
+      await tap(tester, '폴더');
+      await tap(tester, '여행');
+      await publish(tester, {'folders': []});
+      expect(find.text('새 폴더'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('settings and logins', () {
+    testWidgets('choices are stored with native keys', (tester) async {
+      await start(tester);
+      await tap(tester, find.byTooltip('설정'));
+      await tap(tester, '기본 화질');
+      await tap(tester, '720p');
+      expect(sent('settingsSet'), {'key': 'quality', 'value': 720});
+      await tap(tester, '파일 날짜');
+      await tap(tester, '글이 올라온 시각');
+      expect(sent('settingsSet'), {'key': 'fileDate', 'value': 'source'});
+      await tap(tester, '받을 수 있는 연결');
+      await tap(tester, 'Wi-Fi에서만');
+      expect(sent('networkModeSet'), {'mode': 'wifi'});
+      await tap(tester, '저장할 곳');
+      await tap(tester, '받아 둔 파일도 옮기기');
+      expect(sent('chooseRoot'), {'migrate': true});
+      await tap(tester, '진단 파일 보내기');
+      await tap(tester, '보내기');
+      expect(count('diagnosticsShare'), 1);
+    });
+
+    testWidgets('a text number from native still reads as a quality', (
+      tester,
+    ) async {
+      snapshot['settings'] = {
+        ...asMap(snapshot['settings']),
+        'quality': '1080',
+      };
+      await start(tester);
+      await tap(tester, find.byTooltip('설정'));
+      expect(find.text('1080p'), findsOneWidget);
+    });
+
+    testWidgets('moving files can be continued; the result is kept', (
+      tester,
+    ) async {
+      snapshot['storageMigration'] = {
+        'state': 'failed',
+        'done': 1,
+        'total': 3,
+        'destinationName': '새 위치',
+        'error': '권한 필요',
+      };
+      await start(tester);
+      await tap(tester, '이어서 옮기기');
+      expect(count('migrationRetry'), 1);
+      await publish(tester, {
+        'storageMigration': {},
+        'settings': {
+          ...asMap(snapshot['settings']),
+          'lastMigration': {'destinationName': '새 위치', 'missing': 2},
+        },
+      });
+      await tap(tester, find.byTooltip('설정'));
+      expect(find.textContaining('찾을 수 없는 파일 2개'), findsOneWidget);
+    });
+
+    testWidgets('a broken login is marked, checked, imported and removed', (
+      tester,
+    ) async {
+      snapshot['loginStates'] = [
+        {'platform': 'youtube', 'state': 'expired'},
+      ];
+      snapshot['cookies'] = [
+        {'platform': 'youtube'},
+      ];
+      await start(tester);
+      await tap(tester, '로그인');
+      expect(find.text('로그인이 풀렸어요'), findsOneWidget);
+      await tap(tester, 'YouTube');
+      expect(find.text('다시 로그인'), findsOneWidget);
+      await tap(tester, '지금 확인하기');
+      expect(sent('cookiesCheck'), {'platform': 'youtube'});
+      await tap(tester, '쿠키 파일로 로그인');
+      expect(sent('cookiesImport'), {'platform': 'youtube'});
+      await tap(tester, '로그아웃');
+      await tap(tester, '로그아웃');
+      expect(sent('cookiesDelete'), {'platform': 'youtube'});
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('every service is reachable, also those without a login', (
+      tester,
+    ) async {
+      await start(tester);
+      await tap(tester, '로그인');
+      await tap(tester, find.textContaining('곳 보기'));
+      await tap(tester, 'Streamable');
+      expect(find.text('로그인 없이 받을 수 있는 서비스예요.'), findsOneWidget);
+      await tap(tester, 'Streamable 열기');
+      expect(sent('openUrl'), {'url': 'https://streamable.com/'});
+    });
+
+    testWidgets('logging in happens in place and the post continues', (
+      tester,
+    ) async {
+      late MethodChannel page;
+      await viewChannel('login', (_, _) {}, (channel) => page = channel);
+      answers['loginVerify'] = {'saved': false};
+      answers['analyze'] = PlatformException(code: 'login_required');
+      answers['initialShare'] = 'https://www.instagram.com/p/1/';
+      await start(tester);
+      expect(find.text('Instagram에 로그인하면 받을 수 있어요'), findsOneWidget);
+      await tester.tap(find.text('로그인하고 받기'));
+      await tester.pumpAndSettle();
+      expect(find.text('Instagram에 로그인해 주세요'), findsOneWidget);
+      await tester.tap(find.textContaining('확인하기'));
+      await tester.pumpAndSettle();
+      expect(sent('loginVerify'), {'platform': 'instagram', 'asked': true});
+      expect(find.text('아직 로그인된 계정이 안 보여요'), findsOneWidget);
+      answers['loginVerify'] = {'saved': true};
+      answers['analyze'] = post([clip], platform: 'instagram');
+      unawaited(native(page, 'session', null));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('로그인을 확인했어요'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(count('analyze'), 2);
+      expect(saveButton(), findsOneWidget);
+    });
+
+    testWidgets('leaving the login page unfinished asks once', (tester) async {
+      await viewChannel('login', (_, _) {}, (_) {});
+      await start(tester);
+      await tap(tester, '로그인');
+      await tap(tester, 'Instagram');
+      await tester.tap(find.text('로그인').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('닫기').last);
+      await tester.pumpAndSettle();
+      expect(find.text('로그인하지 않고 나갈까요?'), findsOneWidget);
+      await tester.tap(find.text('나가기'));
+      await tester.pumpAndSettle();
+      expect(find.text('Instagram에 로그인해 주세요'), findsNothing);
+    });
+
+    testWidgets('the welcome is remembered only after starting', (
+      tester,
+    ) async {
+      snapshot['settings'] = {'onboarded': false};
+      answers['copiedLink'] = link;
+      await start(tester);
+      expect(count('settingsSet'), 0);
+      expect(count('copiedLink'), 0);
+      await tap(tester, '시작하기');
+      expect(sent('settingsSet'), {'key': 'onboarded', 'value': true});
+    });
+  });
+
+  testWidgets('the browser keeps its page and ignores an older check', (
+    tester,
+  ) async {
+    final loads = <MethodCall>[];
+    late MethodChannel browser;
+    await viewChannel(
+      'browser',
+      (_, call) => loads.add(call),
+      (channel) => browser = channel,
+    );
+    Future<void> page(String? post) async {
+      await native(browser, 'page', {
+        'url': post ?? 'https://www.instagram.com/',
+        'post': post,
+      });
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await start(tester);
+    await tap(tester, '로그인');
+    await tap(tester, 'Instagram');
+    await tester.tap(find.text('Instagram 둘러보기'));
+    await tester.pumpAndSettle();
+    expect(loads.single.arguments, 'https://www.instagram.com/');
+
+    final first = answers['analyze'] = Completer<dynamic>();
+    await page('https://www.instagram.com/p/first/');
+    expect(sent('analyze'), {
+      'url': 'https://www.instagram.com/p/first/',
+      'remember': false,
+    });
+    answers['analyze'] = post([clip], platform: 'instagram');
+    await page(null);
+    first.complete(post([clip]));
+    await tester.pumpAndSettle();
+    expect(saveButton(), findsNothing);
+    expect(count('cancelAnalysis'), 1);
+
+    await page('https://www.instagram.com/p/second/');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('영상 1개 저장하기'));
+    await tester.pumpAndSettle();
+    expect(find.text('여행 기록'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('영상 1개 저장하기'), findsOneWidget);
+    expect(loads.map((call) => call.method), ['load']);
+  });
+
+  for (final (size, scale) in [
+    (const Size(320, 700), 1.3),
+    (const Size(360, 740), 2.0),
+    (const Size(1000, 700), 1.0),
+  ]) {
+    testWidgets('every screen fits $size at text size $scale', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      snapshot
+        ..['folders'] = [
+          for (var i = 0; i < 5; i++) {'id': 'f$i', 'name': '아주 긴 이름의 폴더 $i'},
+        ]
+        ..['files'] = [
+          for (var i = 0; i < 8; i++)
+            {
+              'id': '$i',
+              'name': '아주 긴 파일 이름이 들어간 영상 $i.mp4',
+              'mime': i.isEven ? 'video/mp4' : 'image/jpeg',
+              'savedAt': now - i * 40000000,
+              'duration': 3725,
+              'platform': 'instagram',
+              'folderId': i == 0 ? 'f0' : null,
+            },
+        ]
+        ..['jobs'] = [
+          {
+            'id': 'run',
+            'title': '받는 중인 아주 긴 제목의 영상',
+            'state': 'merging',
+            'progress': 60,
+            'platform': 'youtube',
+          },
+          {
+            'id': 'bad',
+            'title': '실패한 아주 긴 제목의 영상',
+            'state': 'failed',
+            'errorCode': 'login_required',
+            'platform': 'instagram',
+          },
+        ];
+      answers['copiedLink'] = link;
+      screen(tester, size);
+      await tester.pumpWidget(const FetchyApp());
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tap(tester, '바꾸기');
+      expect(tester.takeException(), isNull);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      for (final page in ['받기 기록', '설정']) {
+        await tap(tester, find.byTooltip(page));
+        expect(tester.takeException(), isNull, reason: page);
+        await tap(tester, find.byTooltip('뒤로'));
+      }
+      await tap(tester, '폴더');
+      expect(tester.takeException(), isNull);
+      await tap(tester, '로그인');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('dark mode reaches the pages', (tester) async {
+    snapshot['settings'] = {...asMap(snapshot['settings']), 'theme': 'dark'};
+    await start(tester);
+    await tap(tester, '폴더');
+    expect(
+      Theme.of(tester.element(find.text('새 폴더'))).brightness,
+      Brightness.dark,
+    );
+  });
+
+  test('every failure code has its own words and a working button', () {
+    const codes = [
+      'login_required',
+      'bot_check',
+      'age_restricted',
+      'membership',
+      'network',
+      'analysis_timeout',
+      'private_address',
+      'rate_limit',
+      'media_missing',
+      'format_unavailable',
+      'unsupported',
+      'drm',
+      'storage_space',
+      'storage_permission',
+      'operation_busy',
+      'name_conflict',
+      'canceled',
+      'engine',
+      'operation',
+    ];
+    final service = serviceOf('instagram');
+    final titles = {for (final c in codes) problemFor(c, service).title};
+    expect(titles, hasLength(codes.length));
+    expect(problemFor('new_code', service, message: '새 안내').title, '새 안내');
+    // Without a login of its own a service must not send people to one.
+    final streamable = serviceOf('streamable');
+    for (final code in codes) {
+      expect(problemFor(code, streamable).fix, isNot(Fix.login), reason: code);
+    }
+    expect(
+      problemFor('login_required', service, signedIn: true).action,
+      '다른 계정으로 로그인',
+    );
+  });
+
+  test('native maps with other key types are accepted', () {
     expect(asMap({1: 'value'}), {'1': 'value'});
     expect(
       asMaps([
@@ -153,1334 +1201,5 @@ void main() {
       ]).length,
       1,
     );
-    expect(bytesLabel(1024), '1.0 KB');
-    expect(bytesLabel(null), '크기 미정');
-  });
-
-  testWidgets('browser keeps its page and ignores an older analysis', (
-    tester,
-  ) async {
-    final messenger = tester.binding.defaultBinaryMessenger;
-    const views = MethodChannel('flutter/platform_views');
-    final browserCalls = <MethodCall>[];
-    MethodChannel? browser;
-    messenger.setMockMethodCallHandler(views, (call) async {
-      if (call.method == 'resize') {
-        final size = asMap(call.arguments);
-        return {'width': size['width'], 'height': size['height']};
-      }
-      if (call.method != 'create') return null;
-      browser = MethodChannel(
-        'com.luverse.fetchy/browser/${asMap(call.arguments)['id']}',
-      );
-      messenger.setMockMethodCallHandler(browser!, (call) async {
-        browserCalls.add(call);
-        return call.method == 'load';
-      });
-      return 1;
-    });
-    addTearDown(() {
-      messenger.setMockMethodCallHandler(views, null);
-      if (browser != null) messenger.setMockMethodCallHandler(browser!, null);
-    });
-
-    Future<void> page(String? post) async {
-      await messenger.handlePlatformMessage(
-        browser!.name,
-        const StandardMethodCodec().encodeMethodCall(
-          MethodCall('page', {
-            'url': post ?? 'https://www.instagram.com/',
-            'post': post,
-          }),
-        ),
-        (_) {},
-      );
-      await tester.pump(const Duration(milliseconds: 400));
-    }
-
-    await start(tester);
-    await tester.tap(find.text('인앱 브라우저'));
-    await tester.pump();
-    await tester.pump();
-    expect(browserCalls.single.arguments, 'https://www.instagram.com/');
-
-    final first = analysisGate = Completer<dynamic>();
-    await page('https://www.instagram.com/p/first/');
-    expect(calls.last.arguments, {
-      'url': 'https://www.instagram.com/p/first/',
-      'remember': false,
-    });
-    analysisGate = null;
-    await page(null);
-    first.complete(analysis);
-    await tester.pumpAndSettle();
-    expect(find.text('영상 1개'), findsNothing);
-    expect(calls.any((call) => call.method == 'cancelAnalysis'), isTrue);
-
-    await page('https://www.instagram.com/p/second/');
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('영상 1개'));
-    await tester.pumpAndSettle();
-    expect(find.text('여행 기록'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(find.text('영상 1개'), findsOneWidget);
-    expect(browserCalls.map((call) => call.method), ['load']);
-  });
-
-  testWidgets('shared metadata appears before formats and cannot enqueue', (
-    tester,
-  ) async {
-    shared = 'https://example.com/video';
-    analysisGate = Completer<dynamic>();
-    previewGate = Completer<dynamic>();
-    await tester.pumpWidget(const FetchyApp());
-    await tester.pump();
-    previewGate!.complete({
-      'sourceUrl': shared,
-      'title': '빠른 미리보기',
-      'platform': 'YouTube',
-    });
-    await tester.pump();
-    await tester.pump();
-    expect(find.text('빠른 미리보기'), findsOneWidget);
-    expect(find.text('다운로드 가능한 화질을 확인하고 있어요.'), findsOneWidget);
-    expect(find.text('저장하기'), findsNothing);
-    expect(calls.where((c) => c.method == 'enqueue'), isEmpty);
-    analysisGate!.complete(analysis);
-    await tester.pumpAndSettle();
-    expect(find.text('여행 기록'), findsOneWidget);
-    expect(find.text('저장하기'), findsOneWidget);
-  });
-
-  testWidgets(
-    'slow check keeps running and offers retry only after a failure',
-    (tester) async {
-      shared = 'https://example.com/video';
-      analysisGate = Completer<dynamic>();
-      previewGate = Completer<dynamic>();
-      await tester.pumpWidget(const FetchyApp());
-      await tester.pump();
-      previewGate!.complete({
-        'sourceUrl': shared,
-        'title': '미리보기 유지',
-        'platform': 'YouTube',
-      });
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 10));
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      expect(find.textContaining('계속 확인하고 있어요'), findsOneWidget);
-      expect(find.text('원본 열기'), findsOneWidget);
-      expect(find.text('다시 시도'), findsNothing);
-      expect(find.text('미리보기 유지'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 20));
-      analysisGate!.completeError(
-        PlatformException(
-          code: 'analysis_timeout',
-          message: '너무 오래 걸렸습니다.',
-          details: {'help': '다시 시도하세요.'},
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('너무 오래 걸렸습니다.\n다시 시도하세요.'), findsOneWidget);
-      expect(find.byType(SnackBar), findsNothing);
-      analysisGate = Completer<dynamic>()..complete(analysis);
-      await tester.tap(find.text('다시 시도'));
-      await tester.pumpAndSettle();
-      expect(find.text('저장하기'), findsOneWidget);
-    },
-  );
-
-  testWidgets('late preview cannot replace a completed format selection', (
-    tester,
-  ) async {
-    shared = 'https://example.com/video';
-    previewGate = Completer<dynamic>();
-    await start(tester);
-    previewGate!.complete({'title': '늦은 미리보기', 'platform': 'YouTube'});
-    await tester.pumpAndSettle();
-    expect(find.text('늦은 미리보기'), findsNothing);
-    expect(find.text('여행 기록'), findsOneWidget);
-  });
-
-  testWidgets('leaving analysis ignores delayed responses', (tester) async {
-    await start(tester);
-    analysisGate = Completer<dynamic>();
-    previewGate = Completer<dynamic>();
-    await tester.enterText(find.byType(TextField), 'https://example.com/video');
-    await tester.pump();
-    await tester.tap(find.text('링크 분석'));
-    await tester.pump();
-    await tester.tap(find.byTooltip('뒤로'));
-    await tester.pump();
-    analysisGate!.complete(analysis);
-    previewGate!.complete({'title': '이전 요청'});
-    await tester.pumpAndSettle();
-    expect(calls.any((c) => c.method == 'cancelAnalysis'), isTrue);
-    expect(find.text('여행 기록'), findsNothing);
-    expect(find.text('이전 요청'), findsNothing);
-    expect(find.text('링크 분석'), findsOneWidget);
-  });
-
-  testWidgets(
-    'same quality defaults to resolved HTTP and manual quality still wins',
-    (tester) async {
-      final original = analysis['assets'];
-      addTearDown(() => analysis['assets'] = original!);
-      analysis['assets'] = [
-        {
-          'id': 'asset',
-          'title': '바다',
-          'kind': 'video',
-          'formats': [
-            {
-              'id': 'manifest',
-              'label': 'HLS',
-              'height': 1080,
-              'kind': 'video',
-              'ext': 'mp4',
-            },
-            {
-              'id': 'resolved',
-              'label': 'HTTPS',
-              'height': 1080,
-              'kind': 'video',
-              'ext': 'mkv',
-              'directSources': [],
-            },
-          ],
-        },
-      ];
-      shared = 'https://example.com/video';
-      await start(tester);
-      await tester.tap(find.text('저장하기'));
-      await tester.pumpAndSettle();
-      final first = asMap(
-        calls.firstWhere((c) => c.method == 'enqueue').arguments,
-      );
-      expect(asMaps(first['selections']).single['formatId'], 'resolved');
-      // A manually selected manifest remains a supported exact choice.
-      await tester.pumpWidget(const SizedBox());
-      await start(tester);
-      await tester.tap(find.text('화질'));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('HLS · mp4'));
-      await tester.tap(find.text('HLS · mp4'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('적용'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('저장하기'));
-      await tester.pumpAndSettle();
-      final last = asMap(
-        calls.lastWhere((c) => c.method == 'enqueue').arguments,
-      );
-      expect(asMaps(last['selections']).single['formatId'], 'manifest');
-    },
-  );
-
-  testWidgets('quality is selected without an additional format search', (
-    tester,
-  ) async {
-    analysis['canExpandFormats'] = true;
-    addTearDown(() => analysis.remove('canExpandFormats'));
-    shared = 'https://example.com/video';
-    await start(tester);
-    expect(find.text('추가 화질 검색'), findsNothing);
-    expect(calls.where((c) => c.method == 'analyze'), hasLength(1));
-    await tester.tap(find.text('저장하기'));
-    await tester.pumpAndSettle();
-    expect(
-      asMaps(
-        asMap(
-          calls.singleWhere((c) => c.method == 'enqueue').arguments,
-        )['selections'],
-      ).single['formatId'],
-      'v1',
-    );
-  });
-
-  testWidgets(
-    'video defaults prefer higher bitrate at the selected resolution',
-    (tester) async {
-      final original = analysis['assets'];
-      addTearDown(() => analysis['assets'] = original!);
-      analysis['assets'] = [
-        {
-          'id': 'asset',
-          'title': '바다',
-          'kind': 'video',
-          'formats': [
-            for (final (id, height, bitrate) in [
-              ('embed', 0, 0),
-              ('preview', 1080, 500000),
-              ('full', 1080, 2100000),
-              ('over-limit', 2160, 5000000),
-            ])
-              {
-                'id': id,
-                'label': '${height}p',
-                'height': height,
-                'bitrate': bitrate,
-                'kind': 'video',
-                'ext': 'mp4',
-                if (id == 'preview')
-                  'directUrl': 'https://example.com/video.mp4',
-              },
-          ],
-        },
-      ];
-      shared = 'https://example.com/video';
-      await start(tester);
-      await tester.tap(find.text('저장하기'));
-      await tester.pumpAndSettle();
-      final enqueue = asMap(
-        calls.firstWhere((c) => c.method == 'enqueue').arguments,
-      );
-      expect(asMaps(enqueue['selections']).single['formatId'], 'full');
-    },
-  );
-
-  testWidgets('Korean tabs and settings render', (tester) async {
-    await start(tester);
-    expect(find.text('Fetchy'), findsOneWidget);
-    await tester.tap(find.text('파일').last);
-    await tester.pumpAndSettle();
-    expect(find.text('최근 저장'), findsOneWidget);
-    await tester.tap(find.text('설정').last);
-    await tester.pumpAndSettle();
-    expect(find.text('다운로드 기본값'), findsOneWidget);
-    await settingsGroup(tester, '다운로드 기본값');
-    expect(find.text('기본 영상 화질'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('URL validation and native error are clear', (tester) async {
-    await start(tester);
-    await tester.enterText(find.byType(TextField), 'invalid');
-    await tester.pump();
-    await tester.tap(find.text('링크 분석'));
-    await tester.pumpAndSettle();
-    expect(calls.where((c) => c.method == 'analyze'), isEmpty);
-    expect(find.textContaining('http 또는 https'), findsOneWidget);
-    failAnalyze = true;
-    await tester.enterText(find.byType(TextField), 'https://example.com/video');
-    await tester.pump();
-    await tester.tap(find.text('링크 분석'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('지원하지 않는 링크입니다.'), findsOneWidget);
-  });
-
-  testWidgets('audio tab sends only audio in the enqueue contract', (
-    tester,
-  ) async {
-    await start(tester);
-    await tester.enterText(find.byType(TextField), 'https://example.com/video');
-    await tester.pump();
-    await tester.tap(find.text('링크 분석'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byType(SegmentedButton<String>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('오디오').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('오디오 형식'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('오디오 · m4a'));
-    await tester.tap(find.text('오디오 · m4a'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('적용'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('총 2개 선택'), findsNothing);
-    expect(find.text('저장하기 (2개)'), findsNothing);
-    await tester.ensureVisible(find.text('저장하기'));
-    await tester.tap(find.text('저장하기'));
-    await tester.pumpAndSettle();
-    final args = asMap(
-      calls.singleWhere((c) => c.method == 'enqueue').arguments,
-    );
-    expect(args['analysis'], analysis);
-    expect(asMaps(args['selections']), [
-      {'assetId': 'asset', 'formatId': 'a1', 'kind': 'audio', 'ext': 'm4a'},
-    ]);
-    expect(find.text('다운로드 대기열에 추가했어요.'), findsOneWidget);
-  });
-
-  testWidgets('switching back to video keeps its quality and excludes audio', (
-    tester,
-  ) async {
-    shared = 'https://example.com/video';
-    await start(tester);
-    await tester.tap(find.text('화질'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('720p · mp4'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('적용'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('오디오').first);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('총 2개 선택'), findsNothing);
-    await tester.tap(find.text('동영상').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('저장하기'));
-    await tester.pumpAndSettle();
-    expect(
-      asMaps(
-        asMap(
-          calls.singleWhere((c) => c.method == 'enqueue').arguments,
-        )['selections'],
-      ),
-      [
-        {'assetId': 'asset', 'formatId': 'v2', 'kind': 'video', 'ext': 'mp4'},
-      ],
-    );
-  });
-
-  testWidgets('first save creates automatic storage without a picker', (
-    tester,
-  ) async {
-    snapshot['settings'] = {};
-    await start(tester);
-    await tester.enterText(
-      find.byType(TextField).first,
-      'https://example.com/video',
-    );
-    await tester.pump();
-    await tester.tap(find.text('링크 분석'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('저장하기'));
-    await tester.tap(find.text('저장하기'));
-    await tester.pumpAndSettle();
-    expect(calls.where((c) => c.method == 'chooseRoot'), isEmpty);
-    expect(calls.where((c) => c.method == 'ensureRoot').length, 1);
-    expect(calls.where((c) => c.method == 'enqueue').length, 1);
-    expect(
-      calls.indexWhere((c) => c.method == 'ensureRoot'),
-      lessThan(calls.indexWhere((c) => c.method == 'enqueue')),
-    );
-  });
-
-  testWidgets('automatic storage failure preserves media selection', (
-    tester,
-  ) async {
-    snapshot['settings'] = {};
-    failEnsureRoot = true;
-    await start(tester);
-    await tester.enterText(
-      find.byType(TextField).first,
-      'https://example.com/video',
-    );
-    await tester.pump();
-    await tester.tap(find.text('링크 분석'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('저장하기'));
-    await tester.tap(find.text('저장하기'));
-    await tester.pumpAndSettle();
-    expect(calls.where((c) => c.method == 'chooseRoot'), isEmpty);
-    expect(calls.where((c) => c.method == 'ensureRoot').length, 1);
-    expect(calls.where((c) => c.method == 'enqueue'), isEmpty);
-    expect(find.text('저장하기'), findsOneWidget);
-  });
-
-  testWidgets(
-    'plus creates automatic storage and settings can change location',
-    (tester) async {
-      snapshot['settings'] = {'onboarded': true};
-      await start(tester);
-      await tester.tap(find.text('파일').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('새 폴더'));
-      await tester.pumpAndSettle();
-      expect(calls.where((c) => c.method == 'ensureRoot'), hasLength(1));
-      expect(calls.where((c) => c.method == 'chooseRoot'), isEmpty);
-      await tester.enterText(find.byType(TextField), '여행');
-      await tester.pump();
-      await tester.tap(find.text('만들기'));
-      await tester.pumpAndSettle();
-      expect(calls.where((c) => c.method == 'folderCreate'), hasLength(1));
-      await tester.tap(find.text('설정').last);
-      await tester.pumpAndSettle();
-      await settingsGroup(tester, '저장 및 정리');
-      await tester.ensureVisible(find.text('저장 위치'));
-      await tester.tap(find.text('저장 위치'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('새 다운로드부터 적용'));
-      await tester.pumpAndSettle();
-      expect(calls.where((c) => c.method == 'chooseRoot'), hasLength(1));
-    },
-  );
-
-  testWidgets('missing file can still be deleted from the long press menu', (
-    tester,
-  ) async {
-    snapshot['files'] = [
-      {'id': 'gone', 'name': 'gone.mp4', 'mime': 'video/mp4', 'missing': true},
-    ];
-    await start(tester);
-    await tester.tap(find.text('파일').last);
-    await tester.pumpAndSettle();
-    await tester.longPress(find.text('gone.mp4'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('삭제'));
-    await tester.tap(find.text('삭제'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('삭제').last);
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'fileDelete').arguments, {
-      'id': 'gone',
-    });
-  });
-
-  testWidgets('event snapshot updates job list', (tester) async {
-    await start(tester);
-    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .handlePlatformMessage(
-          'com.luverse.fetchy/events',
-          const StandardMethodCodec().encodeSuccessEnvelope({
-            ...snapshot,
-            'jobs': [
-              {
-                'id': 'j1',
-                'title': '새 작업',
-                'state': 'paused',
-                'progress': -1,
-                'bytes': 0,
-              },
-            ],
-          }),
-          (_) {},
-        );
-    await tester.pumpAndSettle();
-    expect(find.text('새 작업'), findsOneWidget);
-    await tester.tap(find.byType(PopupMenuButton<String>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('계속 다운로드'));
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'command').arguments, {
-      'id': 'j1',
-      'action': 'resume',
-    });
-  });
-
-  testWidgets('share entry is transparent and closes through native', (
-    tester,
-  ) async {
-    shared = 'https://example.com/video';
-    await start(tester);
-    expect(find.text('Fetchy에 저장하기'), findsOneWidget);
-    expect(
-      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
-      Colors.transparent,
-    );
-    await tester.tap(find.byTooltip('닫기'));
-    await tester.pumpAndSettle();
-    expect(calls.where((c) => c.method == 'finishShare').length, 1);
-    expect(calls.where((c) => c.method == 'analyze').length, 1);
-  });
-  testWidgets('native percent progress and string quality normalize', (
-    tester,
-  ) async {
-    await start(tester);
-    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .handlePlatformMessage(
-          'com.luverse.fetchy/events',
-          const StandardMethodCodec().encodeSuccessEnvelope({
-            ...snapshot,
-            'settings': {'quality': '1080'},
-            'jobs': [
-              {
-                'id': 'j',
-                'title': '진행 작업',
-                'state': 'downloading',
-                'progress': 42,
-              },
-            ],
-          }),
-          (_) {},
-        );
-    await tester.pump();
-    expect(
-      tester
-          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
-          .value,
-      .42,
-    );
-    await tester.tap(find.text('설정').last);
-    await tester.pumpAndSettle();
-    await settingsGroup(tester, '다운로드 기본값');
-    expect(find.text('1080p'), findsOneWidget);
-    await tester.tap(find.text('1080p'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('720p').last);
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'settingsSet').arguments, {
-      'key': 'quality',
-      'value': 720,
-    });
-  });
-
-  testWidgets('folder creation and default file move match native contract', (
-    tester,
-  ) async {
-    await start(tester);
-    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .handlePlatformMessage(
-          'com.luverse.fetchy/events',
-          const StandardMethodCodec().encodeSuccessEnvelope({
-            ...snapshot,
-            'folders': [
-              {'id': 'folder', 'name': '영상'},
-            ],
-            'files': [
-              {
-                'id': 'file',
-                'name': 'clip.mp4',
-                'mime': 'video/mp4',
-                'size': 2048,
-                'folderId': 'folder',
-              },
-            ],
-          }),
-          (_) {},
-        );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('파일').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('새 폴더'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '여행');
-    await tester.pump();
-    await tester.tap(find.text('만들기'));
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'folderCreate').arguments, {
-      'name': '여행',
-      'color': 0xffec49b4,
-    });
-    // Refresh after creation returns the mocked empty snapshot; republish a file.
-    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .handlePlatformMessage(
-          'com.luverse.fetchy/events',
-          const StandardMethodCodec().encodeSuccessEnvelope({
-            ...snapshot,
-            'files': [
-              {'id': 'file', 'name': 'clip.mp4', 'mime': 'video/mp4'},
-            ],
-          }),
-          (_) {},
-        );
-    await tester.pumpAndSettle();
-    await tester.longPress(find.text('clip.mp4'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('이동'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('기본 저장 위치'));
-    await tester.tap(find.text('적용'));
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'fileMove').arguments, {
-      'id': 'file',
-    });
-  });
-  testWidgets(
-    'folder picker keeps reference order, trailing radios and a visible create action',
-    (tester) async {
-      snapshot['folders'] = [
-        {'id': 'ig', 'name': 'Instagram', 'platform': 'instagram'},
-        {'id': 'yt', 'name': 'YouTube', 'platform': 'youtube'},
-        for (var index = 0; index < 20; index++)
-          {'id': 'custom-$index', 'name': '폴더 $index'},
-      ];
-      await start(tester);
-      await tester.tap(find.text('파일').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('새 폴더'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('기본 저장 위치'));
-      await tester.pumpAndSettle();
-      final radios = tester
-          .widgetList<RadioListTile<String>>(find.byType(RadioListTile<String>))
-          .toList();
-      expect(radios.map((tile) => tile.value).take(3), ['', 'yt', 'ig']);
-      expect(
-        radios.every(
-          (tile) => tile.controlAffinity == ListTileControlAffinity.trailing,
-        ),
-        isTrue,
-      );
-      expect(find.text('새 폴더').hitTestable(), findsOneWidget);
-      expect(find.text('적용').hitTestable(), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets('share analyzes before snapshot but keeps saved quality', (
-    tester,
-  ) async {
-    shared = 'https://example.com/video';
-    snapshot['settings'] = {...asMap(snapshot['settings']), 'quality': 720};
-    snapshotGate = Completer<void>();
-    await tester.binding.setSurfaceSize(const Size(400, 1000));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const FetchyApp());
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(calls.any((c) => c.method == 'analyze'), isTrue);
-    snapshotGate!.complete();
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('저장하기'));
-    await tester.pumpAndSettle();
-    final choices = asMaps(
-      asMap(
-        calls.singleWhere((c) => c.method == 'enqueue').arguments,
-      )['selections'],
-    );
-    expect(choices.single['formatId'], 'v2');
-  });
-
-  testWidgets('X extractor label uses the existing X platform folder', (
-    tester,
-  ) async {
-    final original = analysis['platform'];
-    addTearDown(() => analysis['platform'] = original!);
-    analysis['platform'] = 'X (Twitter)';
-    snapshot['folders'] = [
-      {'id': 'x-folder', 'name': '내 X 폴더', 'platform': 'X'},
-    ];
-    shared = 'https://example.com/video';
-    await start(tester);
-    expect(find.text('내 X 폴더'), findsOneWidget);
-    expect(find.text('기본 저장 위치 / 자동 분류'), findsNothing);
-  });
-
-  testWidgets('shared audio selection never enqueues the hidden video format', (
-    tester,
-  ) async {
-    shared = 'https://example.com/video';
-    await start(tester);
-    await tester.tap(find.text('오디오').first);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('총 2개 선택'), findsNothing);
-    await tester.tap(find.text('저장하기'));
-    await tester.pumpAndSettle();
-    expect(
-      asMaps(
-        asMap(
-          calls.singleWhere((c) => c.method == 'enqueue').arguments,
-        )['selections'],
-      ),
-      [
-        {'assetId': 'asset', 'formatId': 'a1', 'kind': 'audio', 'ext': 'm4a'},
-      ],
-    );
-    expect(calls.where((c) => c.method == 'finishShare'), hasLength(1));
-  });
-
-  testWidgets(
-    'multiple images remain selectable within the current media tab',
-    (tester) async {
-      final original = analysis['assets'];
-      addTearDown(() => analysis['assets'] = original!);
-      analysis['assets'] = [
-        for (var index = 0; index < 2; index++)
-          {
-            'id': 'image-$index',
-            'title': '이미지 $index',
-            'kind': 'image',
-            'formats': [
-              {
-                'id': 'original-$index',
-                'label': '원본',
-                'kind': 'image',
-                'ext': 'jpg',
-              },
-            ],
-          },
-      ];
-      shared = 'https://example.com/video';
-      await start(tester);
-      await tester.tap(find.text('저장하기 (2개)'));
-      await tester.pumpAndSettle();
-      final selections = asMaps(
-        asMap(
-          calls.singleWhere((c) => c.method == 'enqueue').arguments,
-        )['selections'],
-      );
-      expect(selections, hasLength(2));
-      expect(
-        selections.every((selection) => selection['kind'] == 'image'),
-        isTrue,
-      );
-    },
-  );
-
-  testWidgets('queued jobs show their network reason and provide restart', (
-    tester,
-  ) async {
-    snapshot['jobs'] = [
-      {
-        'id': 'wait',
-        'title': '대기 검증',
-        'state': 'queued',
-        'progress': 0,
-        'queueReason': 'Wi-Fi 연결을 기다리는 중',
-      },
-    ];
-    await start(tester);
-    await tester.ensureVisible(find.textContaining('Wi-Fi 연결을 기다리는 중'));
-    expect(find.textContaining('Wi-Fi 연결을 기다리는 중'), findsOneWidget);
-    await tester.tap(find.byTooltip('다운로드 관리'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('다시 시작'));
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((call) => call.method == 'command').arguments, {
-      'id': 'wait',
-      'action': 'resume',
-    });
-  });
-
-  testWidgets('cookie login import and deletion call native methods', (
-    tester,
-  ) async {
-    snapshot['cookies'] = [
-      {'platform': 'youtube'},
-    ];
-    await start(tester);
-    await tester.tap(find.text('설정').last);
-    await tester.pumpAndSettle();
-    await settingsGroup(tester, '플랫폼 로그인');
-    for (final entry in {
-      '브라우저로 로그인': 'cookiesLogin',
-      '쿠키 파일 가져오기': 'cookiesImport',
-      '다운로드 연결 해제': 'cookiesDelete',
-    }.entries) {
-      await tester.scrollUntilVisible(find.text('YouTube'), 400);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('YouTube'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(entry.key));
-      await tester.pumpAndSettle();
-      if (entry.value == 'cookiesDelete') {
-        await tester.tap(find.text('삭제'));
-        await tester.pumpAndSettle();
-      }
-      expect(calls.singleWhere((c) => c.method == entry.value).arguments, {
-        'platform': 'youtube',
-      });
-    }
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets(
-    'new platform shortcuts and native cookie registry are reachable',
-    (tester) async {
-      snapshot['cookiePlatforms'] = ['youtube', 'naver', 'bilibili'];
-      await start(tester);
-      await tester.tap(find.text('모든 사이트'));
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('Streamable'),
-        300,
-        scrollable: find.byType(Scrollable).last,
-      );
-      await tester.tap(find.text('Streamable'));
-      await tester.pumpAndSettle();
-      expect(calls.singleWhere((c) => c.method == 'openUrl').arguments, {
-        'url': 'https://streamable.com/',
-      });
-      await tester.tap(find.text('설정').last);
-      await tester.pumpAndSettle();
-      await settingsGroup(tester, '플랫폼 로그인');
-      await settingsGroup(tester, '플랫폼 추가');
-      await tester.scrollUntilVisible(find.text('naver'), 400);
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('naver'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('naver'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('쿠키 파일 가져오기'));
-      await tester.pumpAndSettle();
-      expect(calls.singleWhere((c) => c.method == 'cookiesImport').arguments, {
-        'platform': 'naver',
-      });
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets('photo post music downloads only from the selected audio tab', (
-    tester,
-  ) async {
-    final original = analysis['assets'];
-    addTearDown(() => analysis['assets'] = original!);
-    analysis['assets'] = [
-      {
-        'id': 'photo',
-        'title': '사진',
-        'kind': 'image',
-        'formats': [
-          {'id': 'fetchy-image', 'kind': 'image', 'ext': 'jpg'},
-        ],
-      },
-      {
-        'id': 'music',
-        'title': '음악',
-        'kind': 'audio',
-        'formats': [
-          {'id': 'photo-audio', 'kind': 'audio', 'ext': 'mp3'},
-        ],
-      },
-    ];
-    shared = 'https://www.tiktok.com/@fixture/photo/123';
-    await start(tester);
-    await tester.tap(find.text('오디오').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('저장하기'));
-    await tester.pumpAndSettle();
-    final selections = asMaps(
-      asMap(
-        calls.singleWhere((c) => c.method == 'enqueue').arguments,
-      )['selections'],
-    );
-    expect(selections, [
-      {
-        'assetId': 'music',
-        'formatId': 'photo-audio',
-        'kind': 'audio',
-        'ext': 'mp3',
-      },
-    ]);
-  });
-  testWidgets('welcome is persisted only after starting', (tester) async {
-    snapshot['settings'] = {'onboarded': false};
-    await start(tester);
-    expect(find.text('시작하기'), findsOneWidget);
-    await tester.tap(find.text('시작하기'));
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'settingsSet').arguments, {
-      'key': 'onboarded',
-      'value': true,
-    });
-  });
-
-  testWidgets('plus inside a folder creates a real child with selected color', (
-    tester,
-  ) async {
-    snapshot['folders'] = [
-      {
-        'id': 'parent',
-        'name': 'Instagram',
-        'parentId': null,
-        'color': 0xffec49b4,
-      },
-    ];
-    await start(tester);
-    await tester.tap(find.text('파일').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Instagram'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('새 폴더'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '여행');
-    await tester.pump();
-    await tester.tap(find.text('만들기'));
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'folderCreate').arguments, {
-      'name': '여행',
-      'parentId': 'parent',
-      'color': 0xffec49b4,
-    });
-  });
-
-  testWidgets('favorite filtering and folder menu use stable IDs', (
-    tester,
-  ) async {
-    snapshot['jobs'] = [
-      {
-        'id': 'pending',
-        'title': 'unstarred job',
-        'state': 'downloading',
-        'progress': 42,
-      },
-    ];
-    snapshot['folders'] = [
-      {'id': 'a', 'name': 'Instagram', 'parentId': null, 'favorite': true},
-      {'id': 'b', 'name': 'YouTube', 'parentId': null},
-    ];
-    await start(tester);
-    await tester.tap(find.text('파일').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('즐겨찾기'));
-    await tester.pumpAndSettle();
-    expect(find.text('Instagram'), findsOneWidget);
-    expect(find.text('YouTube'), findsNothing);
-    expect(find.text('42%'), findsNothing);
-    await tester.tap(find.byTooltip('Instagram 폴더 관리'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('즐겨찾기 해제'));
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'favorite').arguments, {
-      'kind': 'folders',
-      'id': 'a',
-      'value': false,
-    });
-  });
-
-  testWidgets('recent link reanalysis keeps original source URL', (
-    tester,
-  ) async {
-    snapshot['recentLinks'] = [
-      {
-        'id': 'r',
-        'title': '기록된 링크',
-        'sourceUrl': 'https://example.com/video',
-        'platform': 'youtube',
-        'analyzedAt': DateTime.now().millisecondsSinceEpoch,
-      },
-    ];
-    await start(tester);
-    await tester.tap(find.text('기록된 링크'));
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'analyze').arguments, {
-      'url': 'https://example.com/video',
-    });
-  });
-
-  testWidgets('small screen and enlarged Korean type do not overflow', (
-    tester,
-  ) async {
-    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await tester.binding.setSurfaceSize(const Size(320, 700));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(
-      MediaQuery(
-        data: const MediaQueryData(textScaler: TextScaler.linear(1.3)),
-        child: const FetchyApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('파일').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('설정').last);
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-  });
-  testWidgets('list titles have explicit light and dark contrast colors', (
-    tester,
-  ) async {
-    await start(tester);
-    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
-    expect(
-      app.theme!.listTileTheme.titleTextStyle!.color,
-      app.theme!.colorScheme.onSurface,
-    );
-    expect(
-      app.darkTheme!.listTileTheme.titleTextStyle!.color,
-      app.darkTheme!.colorScheme.onSurface,
-    );
-  });
-  testWidgets('dark folder captions follow the active surface color', (
-    tester,
-  ) async {
-    snapshot['settings'] = {...asMap(snapshot['settings']), 'theme': 'dark'};
-    snapshot['folders'] = [
-      {'id': 'dark', 'name': 'Instagram', 'parentId': null},
-    ];
-    await start(tester);
-    await tester.tap(find.text('파일').last);
-    await tester.pumpAndSettle();
-    final caption = find.text('0개');
-    expect(caption, findsOneWidget);
-    expect(Theme.of(tester.element(caption)).brightness, Brightness.dark);
-  });
-  testWidgets('dark home uses the bundled platform mark', (tester) async {
-    snapshot['settings'] = {...asMap(snapshot['settings']), 'theme': 'dark'};
-    await start(tester);
-    final mark = find.byWidgetPredicate(
-      (widget) =>
-          widget is Image &&
-          widget.image is AssetImage &&
-          (widget.image as AssetImage).assetName ==
-              'assets/platform/tiktok.png',
-    );
-    expect(mark, findsOneWidget);
-    expect(
-      tester.widget<Image>(mark).color,
-      Theme.of(tester.element(mark)).colorScheme.onSurface,
-    );
-  });
-  testWidgets(
-    'a removed current folder returns browsing and plus to the real root',
-    (tester) async {
-      snapshot['folders'] = [
-        {'id': 'gone', 'name': '여행', 'parentId': null},
-      ];
-      await start(tester);
-      await tester.tap(find.text('파일').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('여행'));
-      await tester.pumpAndSettle();
-      snapshot['folders'] = [];
-      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .handlePlatformMessage(
-            'com.luverse.fetchy/events',
-            const StandardMethodCodec().encodeSuccessEnvelope(snapshot),
-            (_) {},
-          );
-      await tester.pumpAndSettle();
-      expect(find.text('최근 저장'), findsOneWidget);
-      await tester.tap(find.byTooltip('새 폴더'));
-      await tester.pumpAndSettle();
-      expect(find.text('기본 저장 위치'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-  testWidgets('highest quality selects the largest format immediately', (
-    tester,
-  ) async {
-    snapshot['settings'] = {...asMap(snapshot['settings']), 'quality': 0};
-    shared = 'https://example.com/video';
-    await start(tester);
-    await tester.tap(find.text('저장하기'));
-    await tester.pumpAndSettle();
-    final request = asMap(
-      calls.singleWhere((c) => c.method == 'enqueue').arguments,
-    );
-    expect(asMaps(request['selections']).single['formatId'], 'v1');
-    expect(calls.where((c) => c.method == 'analyze'), hasLength(1));
-  });
-  testWidgets('automatic original does not need another preview request', (
-    tester,
-  ) async {
-    final original = analysis['assets'];
-    addTearDown(() => analysis['assets'] = original!);
-    analysis['assets'] = [
-      {
-        'id': 'asset',
-        'title': '영상',
-        'formats': [
-          {
-            'id': 'original',
-            'kind': 'video',
-            'height': 0,
-            'ext': 'mp4',
-            'label': 'Original',
-          },
-          {
-            'id': 'automatic',
-            'kind': 'video',
-            'height': 0,
-            'ext': 'mp4',
-            'automatic': true,
-            'label': '설정 화질 자동 선택',
-          },
-        ],
-      },
-    ];
-    shared = 'https://example.com/video';
-    await start(tester);
-    expect(find.text('추가 화질 검색'), findsNothing);
-    await tester.tap(find.text('저장하기'));
-    await tester.pumpAndSettle();
-    expect(
-      asMaps(
-        asMap(
-          calls.singleWhere((c) => c.method == 'enqueue').arguments,
-        )['selections'],
-      ).single['formatId'],
-      'automatic',
-    );
-    expect(calls.where((c) => c.method == 'analyze'), hasLength(1));
-  });
-  testWidgets('subtitle language and format are sent only when selected', (
-    tester,
-  ) async {
-    final asset = asMaps(analysis['assets']).first;
-    analysis['assets'] = [
-      {
-        ...asset,
-        'subtitles': [
-          {'language': 'ko', 'name': '한국어', 'automatic': false},
-          {'language': 'en', 'name': 'English', 'automatic': true},
-        ],
-      },
-    ];
-    addTearDown(() => analysis['assets'] = [asset]);
-    shared = 'https://example.com/video';
-    await start(tester);
-    await tester.ensureVisible(find.text('자막'));
-    await tester.tap(find.text('자막'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('한국어'));
-    await tester.pump();
-    await tester.tap(find.text('VTT'));
-    await tester.pump();
-    await tester.tap(find.text('적용'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('저장하기'));
-    await tester.tap(find.text('저장하기'));
-    await tester.pumpAndSettle();
-    expect(
-      asMap(
-        calls.singleWhere((c) => c.method == 'enqueue').arguments,
-      )['subtitle'],
-      {'language': 'ko', 'automatic': false, 'format': 'vtt'},
-    );
-  });
-  testWidgets('audio tags remain editable and video selection stays excluded', (
-    tester,
-  ) async {
-    shared = 'https://example.com/video';
-    await start(tester);
-    await tester.tap(find.text('오디오').first);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('오디오 정보'));
-    await tester.tap(find.text('오디오 정보'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(1), '아티스트');
-    await tester.pump();
-    await tester.ensureVisible(find.text('적용'));
-    await tester.tap(find.text('적용'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('저장하기'));
-    await tester.tap(find.text('저장하기'));
-    await tester.pumpAndSettle();
-    final request = asMap(
-      calls.singleWhere((c) => c.method == 'enqueue').arguments,
-    );
-    expect(asMap(request['audioTags'])['artist'], '아티스트');
-    expect(asMaps(request['selections']).single['kind'], 'audio');
-  });
-  testWidgets('login status check and diagnostics are available in settings', (
-    tester,
-  ) async {
-    snapshot['loginStates'] = [
-      {
-        'platform': 'youtube',
-        'state': 'expired',
-        'message': '쿠키 만료 · 다시 로그인하세요',
-      },
-    ];
-    snapshot['cookies'] = [
-      {'platform': 'youtube'},
-    ];
-    await start(tester);
-    await tester.tap(find.text('설정').last);
-    await tester.pumpAndSettle();
-    await settingsGroup(tester, '플랫폼 로그인');
-    await tester.tap(find.text('YouTube'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('로그인 상태 확인'));
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'cookiesCheck').arguments, {
-      'platform': 'youtube',
-    });
-    await tester.tap(find.byTooltip('뒤로'));
-    await tester.pumpAndSettle();
-    await settingsGroup(tester, '앱 및 지원');
-    await tester.tap(find.text('문제 진단 공유'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, '공유'));
-    await tester.pumpAndSettle();
-    expect(calls.where((c) => c.method == 'diagnosticsShare'), hasLength(1));
-  });
-  testWidgets('storage migration selection and retry use native commands', (
-    tester,
-  ) async {
-    snapshot['storageMigration'] = {
-      'state': 'failed',
-      'done': 1,
-      'total': 3,
-      'destinationName': '새 위치',
-      'error': '권한 필요',
-    };
-    await start(tester);
-    await tester.tap(find.text('설정').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('이전 계속하기'));
-    await tester.pumpAndSettle();
-    expect(calls.where((c) => c.method == 'migrationRetry'), hasLength(1));
-    await settingsGroup(tester, '저장 및 정리');
-    await tester.ensureVisible(find.text('저장 위치'));
-    await tester.tap(find.text('저장 위치'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('기존 파일도 이전'));
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'chooseRoot').arguments, {
-      'migrate': true,
-    });
-  });
-  testWidgets('file menu opens local player and preserves external open', (
-    tester,
-  ) async {
-    snapshot['files'] = [
-      {'id': 'local', 'name': 'local.mp4', 'mime': 'video/mp4'},
-    ];
-    await start(tester);
-    await tester.tap(find.text('파일').last);
-    await tester.pumpAndSettle();
-    await tester.longPress(find.text('local.mp4'));
-    await tester.pumpAndSettle();
-    expect(find.text('열기'), findsOneWidget);
-    await tester.tap(find.text('앱에서 재생'));
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'filePlay').arguments, {
-      'id': 'local',
-    });
-  });
-  testWidgets('portrait video detail uses the shorter resolution axis', (
-    tester,
-  ) async {
-    snapshot['files'] = [
-      {
-        'id': 'portrait',
-        'name': 'portrait.mp4',
-        'mime': 'video/mp4',
-        'width': 1080,
-        'height': 1920,
-        'fps': 30,
-      },
-    ];
-    await start(tester);
-    await tester.tap(find.text('파일').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('portrait.mp4'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('1080p 30fps'));
-    expect(find.text('1080p 30fps'), findsOneWidget);
-    expect(find.text('1920p 30fps'), findsNothing);
-  });
-  testWidgets('completed migration retains missing item summary', (
-    tester,
-  ) async {
-    snapshot['settings'] = {
-      ...asMap(snapshot['settings']),
-      'lastMigration': {
-        'state': 'completed',
-        'destinationName': '새 위치',
-        'missing': 2,
-      },
-    };
-    await start(tester);
-    await tester.tap(find.text('설정').last);
-    await tester.pumpAndSettle();
-    await settingsGroup(tester, '저장 및 정리');
-    expect(find.text('이전 완료 · 새 위치'), findsOneWidget);
-    expect(find.text('찾을 수 없는 2개 항목은 기존 위치의 기록으로 유지했습니다.'), findsOneWidget);
-  });
-  testWidgets('file date setting offers platform date or current save time', (
-    tester,
-  ) async {
-    snapshot['settings'] = {
-      ...asMap(snapshot['settings']),
-      'fileDate': 'download',
-    };
-    await start(tester);
-    await tester.tap(find.text('설정').last);
-    await tester.pumpAndSettle();
-    await settingsGroup(tester, '저장 및 정리');
-    await tester.tap(find.text('파일 날짜'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('게시 시각'));
-    await tester.pumpAndSettle();
-    expect(calls.singleWhere((c) => c.method == 'settingsSet').arguments, {
-      'key': 'fileDate',
-      'value': 'source',
-    });
   });
 }
