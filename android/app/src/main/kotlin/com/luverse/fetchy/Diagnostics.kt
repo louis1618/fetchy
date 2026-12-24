@@ -18,6 +18,7 @@ internal class Diagnostics(private val context: Context, private val store: Stor
             .put("abi", JSONArray(Build.SUPPORTED_ABIS.toList())).put("createdAt", System.currentTimeMillis())
             .put("engine", JSONObject().apply { for (key in listOf("status", "ytDlp", "python", "wrapper", "quickjsVersion")) if (engine[key] != null) put(key, engine[key]) })
             .put("settings", JSONObject().apply { for (key in listOf("quality", "videoFormat", "audioFormat", "wifiOnly", "mobileData", "concurrency", "retries", "resume")) put(key, settings.opt(key)) })
+            .put("phone", PhoneState(context, store).report()).put("failures", JSONArray(FailureLog(store).recent()))
             .put("jobs", JSONArray(selected.map { job ->
                 val kind = if (job.optString("error").isBlank() && job.optString("state") != "failed") null
                     else if (job.has("errorCode")) FailureKind.byCode(job.optString("errorCode")) else FailureKind.from(java.io.IOException(job.optString("error")))

@@ -1,0 +1,92 @@
+name: app-check
+# Builds this branch and saves real public links with it on an emulator. No accounts, no secrets.
+on:
+  push:
+    branches: ['claude/epic-gauss-iv9qnc']
+    paths: ['android/**', 'lib/**', 'test/**', 'pubspec.*', '.github/fetchy-check/**', '.github/workflows/app-check.yml']
+permissions:
+  contents: read
+concurrency:
+  group: app-check-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  FLUTTER: '3.47.2'
+  ANDROID_AVD_HOME: /home/runner/avd
+jobs:
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Flutter
+        run: |
+          curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_$FLUTTER-stable.tar.xz" | tar xJ -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Flutter and NDK
+        run: |
+          curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_$FLUTTER-stable.tar.xz" | tar xJ -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          yes 2>/dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' >/dev/null || true
+      - run: flutter pub get
+      - run: flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
+      - run: cd android && ./gradlew -q :app:testReleaseUnitTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: build/app/outputs/flutter-apk/app-*-release.apk
+          retention-days: 14
+  device:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [36]
+        set: [files, x, instagram, social, engine, visitor-cookies]
+        include:
+          - { api: 33, set: x }
+          - { api: 33, set: instagram }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: apk }
+      - name: Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          (sudo apt-get update -q && sudo apt-get install -yq ffmpeg) >/dev/null &
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          IMG="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          yes 2>/dev/null | sdkmanager --install emulator platform-tools "$IMG" >/dev/null || true
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n t -k "$IMG" -d pixel_6 --force
+          echo "disk.dataPartition.size=6G" >> "$ANDROID_AVD_HOME/t.avd/config.ini"
+          wait
+      - name: Run the built app
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 3; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          sleep 10
+          python3 .github/fetchy-check/device.py out ${{ matrix.set }} apk/app-x86_64-release.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: device-${{ matrix.api }}-${{ matrix.set }}
+          path: out
+          retention-days: 14

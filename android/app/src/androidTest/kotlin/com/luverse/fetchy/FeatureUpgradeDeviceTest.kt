@@ -75,9 +75,13 @@ class FeatureUpgradeDeviceTest {
         try {
             store.put("jobs", JSONObject().put("id", id).put("state", "failed").put("kind", "video").put("sourceUrl", "https://private.example/SECRET")
                 .put("title", "PRIVATE_TITLE").put("asset", JSONObject().put("cookies", "SECRET_COOKIE")).put("error", "login required Authorization: SECRET_HEADER"))
-            val report = Diagnostics(context, store).report(mapOf("status" to "ready", "ytDlp" to "2026.08.19", "cookie" to "ENGINE_SECRET"), id)
+            FailureLog(store).record("analyze", "X (Twitter)", java.io.IOException("ERROR: [twitter] 1065692031626829824: \"PRIVATE_TITLE\" https://x.com/SECRET auth_token=SECRET HTTP Error 403: Forbidden"))
+            val report = Diagnostics(context, store).report(mapOf("status" to "ready", "ytDlp" to "2026.12.12", "cookie" to "ENGINE_SECRET"), id)
             val text = report.toString()
             for (value in listOf("SECRET", "PRIVATE_TITLE", "https://", "sourceUrl", "asset", "Authorization")) assertFalse(value, text.contains(value))
+            val failures = report.getJSONArray("failures")
+            assertTrue(failures.getJSONObject(failures.length() - 1).getString("detail").contains("HTTP Error 403: Forbidden"))
+            assertTrue(report.getJSONObject("phone").getJSONObject("network").has("vpn"))
             assertEquals("login_required", report.getJSONArray("jobs").getJSONObject(0).getString("errorCode"))
             val directory = File(context.cacheDir, "diagnostics"); val before = directory.listFiles().orEmpty().map { it.name }.toSet()
             try {

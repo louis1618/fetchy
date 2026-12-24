@@ -32,6 +32,13 @@ internal fun analyzeAsPlaylist(uri: URI): Boolean {
             (path.trimEnd('/') == "/watch" || listOf("/shorts/", "/live/", "/embed/", "/v/").any { path.startsWith(it) })))
 }
 
+internal fun isLocalAddress(ip: InetAddress): Boolean {
+    val b = ip.address
+    return ip.isAnyLocalAddress || ip.isLoopbackAddress || ip.isLinkLocalAddress || ip.isSiteLocalAddress || ip.isMulticastAddress ||
+        (b.size == 4 && ((b[0].toInt() and 255) == 0 || (b[0].toInt() and 255) >= 224 || ((b[0].toInt() and 255) == 100 && (b[1].toInt() and 255) in 64..127))) ||
+        (b.size == 16 && (b[0].toInt() and 254) == 252)
+}
+
 /** Blocking API: the runner supplies a worker thread and owns persistent job state. */
 class Engine(private val context: Context, private val cookies: CookieVault) {
     internal class Active {
@@ -47,6 +54,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
     private var ffmpegVersion = ""
     @Volatile private var initialized = false
     private val store = Store(context)
+    private val failures = FailureLog(store)
 
     private fun initialize() {
         if (initialized) return
@@ -94,7 +102,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             .put("ffmpeg", File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so").canExecute())
             .put("quickjs", File(context.applicationInfo.nativeLibraryDir, "libfetchyqjs.so").canExecute())
             .put("ffprobe", File(context.applicationInfo.nativeLibraryDir, "libffprobe.so").canExecute())
-    } catch (_: Exception) { JSONObject().put("status", "unavailable").put("error", "Bundled media engine could not initialize") }
+    } catch (e: Exception) { failures.record("engine_start", "", e); JSONObject().put("status", "unavailable").put("error", "Bundled media engine could not initialize") }
 
     private fun request(url: String?, analysis: Boolean = false): YoutubeDLRequest {
         val cache = File(context.noBackupFilesDir, "extractor-cache")
@@ -287,11 +295,11 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         if (xPost) {
             val a = running ?: Active()
             try { return analyzeX(uri, a) }
-            catch (_: Exception) { checkCanceled(a); Log.i("FetchyAnalysis", "x_metadata_fallback") }
+            catch (e: Exception) { checkCanceled(a); Log.i("FetchyAnalysis", "x_metadata_fallback"); failures.record("x_lookup", platform, e) }
         }
         if (platform == "Instagram" && !isInstagramStory(uri) && !fullFormats) {
             try { return analyzeInstagram(uri, running ?: Active()) }
-            catch (_: Exception) { running?.let(::checkCanceled); Log.i("FetchyAnalysis", "instagram_embed_fallback") }
+            catch (e: Exception) { running?.let(::checkCanceled); Log.i("FetchyAnalysis", "instagram_embed_fallback"); failures.record("instagram_embed", platform, e) }
         }
         initialize()
         fun extract(api: String = ""): JSONObject {
@@ -305,7 +313,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         }
         if (xPost && !authenticatedX) {
             try { return parseExtractedMedia(uri, platform, extract("syndication"), "syndication") }
-            catch (_: Exception) { running?.let(::checkCanceled) }
+            catch (e: Exception) { running?.let(::checkCanceled); failures.record("x_public", platform, e) }
         }
         val root = try {
             extract()
@@ -1117,12 +1125,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         require(uri.scheme?.lowercase() in setOf("http", "https") && !uri.host.isNullOrEmpty() && uri.rawUserInfo == null) { "Only HTTP(S) URLs without credentials are supported" }
         require(uri.port in listOf(-1, 80, 443)) { "Unsupported URL port" }
         val addresses = InetAddress.getAllByName(uri.host)
-        require(addresses.isNotEmpty() && addresses.none { ip ->
-            val b = ip.address
-            ip.isAnyLocalAddress || ip.isLoopbackAddress || ip.isLinkLocalAddress || ip.isSiteLocalAddress || ip.isMulticastAddress ||
-                (b.size == 4 && ((b[0].toInt() and 255) == 0 || (b[0].toInt() and 255) >= 224 || ((b[0].toInt() and 255) == 100 && (b[1].toInt() and 255) in 64..127))) ||
-                (b.size == 16 && (b[0].toInt() and 254) == 252)
-        }) { "Local and private network URLs are not supported" }
+        require(addresses.isNotEmpty() && addresses.none(::isLocalAddress)) { "Local and private network URLs are not supported" }
         return uri
     }
 
@@ -1190,7 +1193,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
     }
     internal fun checkCanceled(a: Active) { if (a.canceled.get() || Thread.currentThread().isInterrupted) throw DownloadFailure(FailureKind.CANCELED) }
     private fun safeError(e: Exception, a: Active?): IOException = DownloadFailure(
-        if (a?.canceled?.get() == true || e is YoutubeDL.CanceledException || e is InterruptedException) FailureKind.CANCELED else FailureKind.from(e))
+        if (a?.canceled?.get() == true || e is YoutubeDL.CanceledException || e is InterruptedException) FailureKind.CANCELED else FailureKind.from(e), e)
     private fun publicHeaders(input: JSONObject?): JSONObject {
         val output = JSONObject()
         input?.keys()?.forEach { key ->

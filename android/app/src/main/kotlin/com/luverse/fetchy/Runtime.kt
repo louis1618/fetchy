@@ -41,6 +41,7 @@ internal fun jsonObject(value: Any?): JSONObject = when (value) {
 /** Native state is the single source of truth, including while Flutter is absent. */
 class FetchyRuntime private constructor(val context: Context) {
     val store = Store(context)
+    internal val failures = FailureLog(store)
     val cookies = CookieVault(context)
     val storage = Storage(context, store)
     val engine = Engine(context, cookies)
@@ -228,6 +229,7 @@ class FetchyRuntime private constructor(val context: Context) {
         return true
     }
     @Synchronized fun schedulingFailed(message: String) {
+        failures.record("background_start", "", IllegalStateException(message))
         Log.e("FetchyQueue", "schedule_failed ${message.replace(Regex("https?://\\S+"), "[URL]").take(250)}")
         store.list("jobs").filter { it.optString("state") == "queued" }.forEach {
             it.put("error", "대기열에 저장됨 · $message · 앱에서 재개해주세요"); store.put("jobs", it)
@@ -313,6 +315,7 @@ class FetchyRuntime private constructor(val context: Context) {
                 workers.execute { runJob(id) }
             } catch (error: Exception) {
                 active.remove(id); engine.discardReservation(id)
+                failures.record("job_start", job.optString("platform"), error)
                 job.put("state", "failed").put("error", "다운로드 실행 실패: ${error.message?.take(160) ?: error.javaClass.simpleName}")
                 store.put("jobs", job); resultNotification(job); emit()
             }
@@ -395,6 +398,7 @@ class FetchyRuntime private constructor(val context: Context) {
                     val attempts = job.optInt("attempts") + 1
                     val failure = FailureKind.from(error)
                     val message = failure.message
+                    failures.record("download", job.optString("platform").ifBlank { FailureLog.platform(job.optString("sourceUrl")) }, error)
                     job.put("errorCode", failure.code).put("errorHelp", failure.help)
                     val retryable = failure.retryable
                     if (retryable && attempts <= store.settings().optInt("retries", 3)) {

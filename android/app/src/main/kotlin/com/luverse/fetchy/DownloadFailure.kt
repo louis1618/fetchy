@@ -8,6 +8,7 @@ internal enum class FailureKind(val code: String, val message: String, val help:
     STORAGE("storage_permission", "저장 위치에 접근할 수 없습니다.", "설정에서 저장 위치를 다시 승인하세요."),
     BUSY("operation_busy", "진행 중인 파일 작업이 있습니다.", "다운로드를 일시정지하거나 저장 위치 이전이 끝난 뒤 다시 시도하세요."),
     CONFLICT("name_conflict", "같은 이름의 파일이나 폴더가 있습니다.", "다른 이름을 사용하세요."),
+    PRIVATE("private_address", "이 사이트가 내부 네트워크 주소로 연결되고 있습니다.", "VPN, 광고 차단 앱, 비공개 DNS를 끄고 다시 시도하세요."),
     NETWORK("network", "네트워크 연결이 원활하지 않습니다.", "연결 상태를 확인하고 다시 시도하세요.", true),
     LIMIT("rate_limit", "플랫폼이 요청을 일시적으로 제한했습니다.", "잠시 기다렸다가 다시 시도하세요.", true),
     MEMBERSHIP("membership", "이 콘텐츠의 이용 권한이 필요합니다.", "해당 멤버십·구매·초대 권한이 있는 계정인지 확인하세요."),
@@ -32,6 +33,7 @@ internal enum class FailureKind(val code: String, val message: String, val help:
                 has("migration is pending|active job|pause downloads|pending file operations|진행 중인 파일 작업") -> BUSY
                 has("name already exists|same name|같은 이름") -> CONFLICT
                 has("429|too many requests|rate.limit|요청을 일시") -> LIMIT
+                has("local and private network") -> PRIVATE
                 has("timed? ?out|timeout|connection|network|temporary|http error 5[0-9]{2}|네트워크") -> NETWORK
                 has("members.only|membership|premium.only|subscriber.only|join this channel|purchase|이용 권한") -> MEMBERSHIP
                 has("age.restrict|confirm your age|verify your age|연령 확인") -> AGE
@@ -48,5 +50,6 @@ internal enum class FailureKind(val code: String, val message: String, val help:
     }
 }
 
-internal class DownloadFailure(val kind: FailureKind) : IOException(kind.message)
+/** The message stays safe to show. The original error survives only as the cause, for sanitized diagnostics. */
+internal class DownloadFailure(val kind: FailureKind, cause: Throwable? = null) : IOException(kind.message, cause)
 

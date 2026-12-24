@@ -87,6 +87,7 @@ open class MainActivity : FlutterActivity() {
                 result.success(null); return
             }
         }
+        val startedAt = android.os.SystemClock.elapsedRealtime()
         val requestId = if (call.method in listOf("analyze", "preview")) "${call.method}-${UUID.randomUUID()}" else null
         if (requestId != null) {
             if (call.method == "preview") {
@@ -151,7 +152,10 @@ open class MainActivity : FlutterActivity() {
                         result.success(value)
                     }
                 }
-            } catch (error: Exception) { val failure = FailureKind.from(error); runOnUiThread { result.error(failure.code, failure.message, mapOf("help" to failure.help, "retryable" to failure.retryable)) } }
+            } catch (error: Exception) {
+                val failure = FailureKind.from(error)
+                runtime.failures.record(call.method, args.optString("url").let { if (it.isBlank()) "" else FailureLog.platform(it) }, error, android.os.SystemClock.elapsedRealtime() - startedAt)
+                runOnUiThread { result.error(failure.code, failure.message, mapOf("help" to failure.help, "retryable" to failure.retryable)) } }
             finally {
                 if (requestId != null) {
                     runtime.engine.discardReservation(requestId)

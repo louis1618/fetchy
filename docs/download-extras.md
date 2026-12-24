@@ -24,7 +24,10 @@
 - [DownloadFailure](../android/app/src/main/kotlin/com/luverse/fetchy/DownloadFailure.kt): `FailureKind.from`으로 취소·공간·저장 권한·작업 중·충돌·네트워크·요청 제한·멤버십·로그인·연령·삭제·형식·DRM·미지원·엔진 오류를 분류합니다.
 - [Runtime](../android/app/src/main/kotlin/com/luverse/fetchy/Runtime.kt): 작업에 `errorCode/errorHelp` 저장, 재시도 가능 오류만 자동 재시도. [MainActivity](../android/app/src/main/kotlin/com/luverse/fetchy/MainActivity.kt): 채널 오류에 코드·안내 반환.
 - [Diagnostics](../android/app/src/main/kotlin/com/luverse/fetchy/Diagnostics.kt): `report/share` → 캐시 JSON → FileProvider → 사용자 선택 공유. 설정 또는 실패 작업 메뉴에서 `diagnosticsShare(id?)`를 호출합니다.
-- 앱/Android/기기/엔진 버전, 허용 설정, 작업 상태·오류 분류만 내보냅니다. URL·제목·쿠키·계정·헤더·원시 로그는 제외합니다. 진단 파일은 하루 후 다음 공유에서 정리합니다.
+- 앱/Android/기기/엔진 버전, 허용 설정, 작업 상태·오류 분류를 내보냅니다. URL·제목·게시물 ID·쿠키·계정·헤더·파일 경로·원시 로그는 제외합니다. 진단 파일은 하루 후 다음 공유에서 정리합니다.
+- `failures`: 최근 실패 40개의 단계(링크 분석, 다운로드, 백그라운드 시작 등), 서비스, 오류 분류, 걸린 시간과 오류 문장. 문장은 [FailureLog](../android/app/src/main/kotlin/com/luverse/fetchy/FailureLog.kt)의 `sanitizedText`로 위 항목을 지운 뒤에만 저장합니다. 화면에는 계속 분류된 안내만 표시합니다.
+- `phone`: 연결 종류, VPN·비공개 DNS·프록시 사용 여부, 주요 사이트 주소가 내부 주소로 풀리는지, 저장 위치 상태와 남은 공간, 배터리 제한, 서비스별 쿠키 개수. 실제 IP·네트워크 이름·쿠키 이름은 넣지 않습니다.
+- 사이트 주소가 내부 네트워크로 풀리면 일반 네트워크 오류 대신 `private_address`로 구분하고 VPN·광고 차단·비공개 DNS를 안내합니다.
 - [shared_paths.xml](../android/app/src/main/res/xml/shared_paths.xml)은 진단 캐시만 노출합니다. 새 진단 필드는 허용 목록에 추가하고 비밀 값 제외 테스트를 갱신하세요.
 
 ## 자막 SRT/VTT
