@@ -8,6 +8,7 @@ import android.util.AtomicFile
 import android.webkit.CookieManager
 import org.json.JSONObject
 import java.io.File
+import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.security.KeyStore
@@ -95,6 +96,18 @@ class CookieVault(context: Context) {
             fields[5] == "auth_token" && fields[6].isNotBlank() &&
                 (fields[4] == "0" || fields[4].toLong() > System.currentTimeMillis() / 1000)
         }
+    }
+
+    /** The saved cookies this address would receive from a browser. */
+    fun cookiesFor(platform: String, uri: URI): Map<String, String> = synchronized(LOCK) {
+        val id = platformId(platform)
+        if (!exists(id)) return@synchronized emptyMap()
+        val now = System.currentTimeMillis() / 1000
+        parse(id, decrypt(id)).map { it.removePrefix("#HttpOnly_").split('\t') }.filter { row ->
+            val host = row[0].removePrefix(".")
+            (uri.host == host || (row[1] == "TRUE" && uri.host.endsWith(".$host"))) && uri.path.startsWith(row[2]) &&
+                (row[4] == "0" || row[4].toLong() > now)
+        }.associate { it[5] to it[6] }
     }
 
     fun temporary(platform: String, jobId: String): File? = synchronized(LOCK) {

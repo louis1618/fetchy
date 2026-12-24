@@ -246,8 +246,15 @@ class TwitterIE(BaseTwitterIE, plugin_name='fetchy-post-photos'):
     """Public posts are read elsewhere; this serves protected ones that the signed-in account may see."""
 
     def _extract_status(self, twid):
-        self._fetchy_status = super()._extract_status(twid)
-        return self._fetchy_status
+        status = super()._extract_status(twid)
+        if not self.is_logged_in and not traverse_obj(status, 'id_str', 'full_text', 'text'):
+            # X answers visitors with an empty placeholder for sensitive posts.
+            self.raise_login_required('X shows this post only to signed-in accounts')
+        quoted = status.get('quoted_status')
+        if quoted and not status.get('card') and not traverse_obj(status, ('extended_entities', 'media')):
+            status = {**quoted, 'user': status.get('user') or {}}
+        self._fetchy_status = status
+        return status
 
     def _real_extract(self, url):
         twid = self._match_valid_url(url).group('id')

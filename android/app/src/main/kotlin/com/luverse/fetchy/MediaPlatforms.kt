@@ -8,7 +8,7 @@ private data class MediaPlatform(val label: String, val hosts: List<String>, val
 // Single-post routes only. Multiple assets in one post remain selectable.
 private val mediaPlatforms = listOf(
     MediaPlatform("YouTube", listOf("youtube.com", "youtu.be"), listOf("^/watch/?$", "^/(shorts|live|embed|v)/[^/]+/?$"), listOf("youtu.be")),
-    MediaPlatform("Instagram", listOf("instagram.com"), listOf("^/(?:[^/]+/)?(p|reel|reels|tv)/[^/]+/?$", "^/share/(p|reel)/[^/]+/?$")),
+    MediaPlatform("Instagram", listOf("instagram.com"), listOf("^/(?:[^/]+/)?(p|reel|reels|tv)/[^/]+/?$", "^/share/(p|reel)/[^/]+/?$", "^/s/aGlnaGxpZ2h0O[^/]+/?$")),
     MediaPlatform("Facebook", listOf("facebook.com", "fb.watch"), listOf("^/(watch|reel|share|videos?)(/|$)", "^/[^/]+/(videos|posts)/", "^/(video/video|video|photo|story|permalink)\\.php$", "^/plugins/video\\.php$"), listOf("fb.watch")),
     MediaPlatform("Threads", listOf("threads.com", "threads.net"), listOf("^/@[^/]+/post/[^/]+/?$", "^/t/[^/]+/?$")),
     MediaPlatform("TikTok", listOf("tiktok.com", "tiktokv.com"), listOf("^/@[^/]+/(video|photo)/\\d+/?$", "^/(share/video|embed)/\\d+/?$", "^/t/[^/]+/?$"), listOf("vm.tiktok.com", "vt.tiktok.com")),

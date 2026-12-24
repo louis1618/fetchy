@@ -316,7 +316,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                         .put("thumbnail", if (kind(ext) == "image") uri.toString() else "").put("formats", formats)))
             } finally { conn.disconnect(); a.connection = null }
         }
-        // Morit tries FxTwitter first. Only the public post ID goes to this API;
+        // Morit tries FxTwitter first. Only the public post ID goes to these lookups;
         // cookies remain local and every download still uses the original CDN.
         val xPost = platform == "X (Twitter)" && Regex("/status(?:es)?/\\d+").containsMatchIn(uri.path)
         val authenticatedX = xPost && cookies.hasXSession()
@@ -400,6 +400,13 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                         if (instagramPost) preferLargerInstagramPhotos(uri, it, running ?: Active())
                     }
                 } catch (e: Exception) { running?.let(::checkCanceled); failures.record("instagram_signed_out", platform, e) }
+            }
+            if (isInstagramStory(uri) && FailureKind.from(error) != FailureKind.MISSING) {
+                try { return analyzeStory(uri, running ?: Active()) }
+                catch (e: Exception) {
+                    running?.let(::checkCanceled); failures.record("instagram_story", platform, e)
+                    if (FailureKind.from(e) == FailureKind.MISSING) throw safeError(e, running)
+                }
             }
             vimeoPlayerUrl(uri)?.let { player ->
                 try {
@@ -771,22 +778,32 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
     private fun analyzeX(uri: URI, a: Active): JSONObject {
         val status = Regex("/status(?:es)?/(\\d+)(?:/|$)").find(uri.path)?.groupValues?.get(1)
             ?: throw IOException("X post ID is missing")
-        val conn = connect("https://api.fxtwitter.com/i/status/$status",
-            JSONObject().put("Accept", "application/json").put("User-Agent", "Fetchy/1.0"), a, 5000)
+        // X hides sensitive posts from visitors, so for those these two are the only public answers.
+        // Ad blockers and some networks refuse one of them.
+        return try { parseXMedia(uri, publicJson("https://api.fxtwitter.com/i/status/$status", a, 4000)) }
+        catch (e: Exception) {
+            checkCanceled(a)
+            failures.record("x_first_lookup", "X (Twitter)", e)
+            parseXMedia(uri, vxTweet(publicJson("https://api.vxtwitter.com/i/status/$status", a, 4000))).put("analysisProvider", "vxtwitter")
+        }
+    }
+
+    private fun publicJson(url: String, a: Active, timeoutMs: Int, headers: JSONObject = JSONObject().put("User-Agent", "Fetchy/1.0")): JSONObject {
+        val conn = connect(url, headers.put("Accept", "application/json"), a, timeoutMs)
         try {
-            if (conn.responseCode != 200) throw IOException("X metadata HTTP request failed (${conn.responseCode})")
-            val bytes = conn.inputStream.use { input ->
+            if (conn.responseCode != 200) throw IOException("Metadata HTTP request failed (HTTP Error ${conn.responseCode})")
+            val text = conn.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 while (true) {
                     checkCanceled(a)
                     val n = input.read(buffer); if (n < 0) break
-                    require(out.size() + n <= 1048576) { "X metadata response is too large" }
+                    require(out.size() + n <= 4194304) { "Metadata response is too large" }
                     out.write(buffer, 0, n)
                 }
                 out.toString("UTF-8")
             }
-            return parseXMedia(uri, JSONObject(bytes))
+            return JSONObject(text)
         } finally { conn.disconnect(); a.connection = null }
     }
 
@@ -799,9 +816,8 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             ?: throw IOException("X post ID is missing")
         require(tweet.optString("id") == status) { "X metadata post ID does not match" }
         val title = tweet.optString("text").ifBlank { "X $status" }
-        val all = tweet.optJSONObject("media")?.optJSONArray("all") ?: JSONArray()
         val requested = Regex("/(video|photo)/(\\d+)/?$").find(uri.path)
-        val listed = (0 until all.length()).mapNotNull { all.optJSONObject(it) }
+        val listed = xPostMedia(tweet)
         // X numbers photos and videos together: /video/2 is the second item of the post, not its second video.
         val items = if (requested == null) listed else {
             val types = if (requested.groupValues[1] == "photo") setOf("photo") else setOf("video", "gif")
@@ -858,6 +874,62 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         }
         if (assets.length() == 0) throw IOException("No supported X media")
         return result(uri.toString(), "X (Twitter)", title, assets).put("analysisProvider", "fxtwitter")
+    }
+
+    /** A second way to a story for a signed-in account: the page's own requests, sent as the browser that signed in. */
+    private fun analyzeStory(uri: URI, a: Active): JSONObject {
+        val (owner, story) = Regex("^/stories/([A-Za-z0-9._]+)(?:/(\\d+))?/?$").matchEntire(uri.path)!!.destructured
+        val api = "https://www.instagram.com/api/v1"
+        val cookie = cookies.cookiesFor("instagram", URI("$api/"))
+        if (cookie["sessionid"].isNullOrBlank()) throw IOException("login required")
+        val browser = runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault("Mozilla/5.0")
+        fun ask(path: String): JSONObject {
+            val headers = JSONObject().put("User-Agent", browser).put("X-IG-App-ID", "936619743392459").put("X-Requested-With", "XMLHttpRequest")
+                .put("Referer", uri.toString()).put("Cookie", cookie.entries.joinToString("; ") { "${it.key}=${it.value}" })
+            cookie["csrftoken"]?.let { headers.put("X-CSRFToken", it) }
+            return publicJson("$api/$path", a, 8000, headers)
+        }
+        fun reel(id: String) = ask("feed/reels_media/?reel_ids=${java.net.URLEncoder.encode(id, "UTF-8")}").optJSONObject("reels")?.optJSONObject(id)
+        val rows = when {
+            owner == "highlights" -> {
+                val all = reel("highlight:$story")?.optJSONArray("items").objects()
+                val wanted = query(uri)["story_media_id"]
+                all.filter { it.optString("pk") == wanted }.ifEmpty { all }
+            }
+            story.isNotEmpty() -> ask("media/$story/info/").optJSONArray("items").objects()
+                .filter { it.optJSONObject("user")?.optString("username").equals(owner, true) }
+            else -> {
+                val id = ask("users/web_profile_info/?username=$owner").optJSONObject("data")?.optJSONObject("user")?.optString("id").orEmpty()
+                require(id.isNotEmpty() && id.all(Char::isDigit)) { "Story owner is unavailable" }
+                reel(id)?.optJSONArray("items").objects()
+            }
+        }
+        val items = storyItems(rows).take(100)
+        if (items.isEmpty()) throw IOException("Story not found or expired")
+        val title = "Instagram · ${rows.firstNotNullOfOrNull { it.optJSONObject("user")?.optString("username")?.takeIf(String::isNotBlank) } ?: owner}"
+        val assets = JSONArray()
+        for ((index, item) in items.withIndex()) {
+            val url = instagramMediaUri(item.url).toString()
+            val headers = JSONObject().put("Referer", "https://www.instagram.com/")
+            val height = minOf(item.width, item.height)
+            val fs = JSONArray()
+            if (item.video) {
+                fs.put(format("story-video", if (height > 0) "${height}p" else "Original", "mp4", "video", height, 0, false)
+                    .put("width", item.width).put("directUrl", url).put("headers", headers))
+                for (ext in listOf("m4a", "mp3", "opus")) fs.put(format("story-audio-$ext", ext.uppercase(), ext, "audio", 0, 0, false)
+                    .put("directUrl", url).put("headers", headers).put("extractAudio", true).put("sourceExt", "mp4").put("inputKind", "video"))
+            } else {
+                val ext = extension(URI(url).path).takeIf { it in IMAGE_EXTENSIONS } ?: "jpg"
+                fs.put(format("story-image", "Original", ext, "image", item.height, 0, false).put("width", item.width).put("directUrl", url).put("headers", headers))
+            }
+            assets.put(JSONObject().put("id", "story-${item.id}").put("extractorId", instagramExtractorId(item.id)).put("title", title)
+                .put("kind", if (item.video) "video" else "image").put("formats", fs).put("thumbnail", PreviewMetadata.safeImage(item.thumbnail))
+                .put("duration", item.duration).put("playlistIndex", if (items.size == 1) 0 else index + 1)
+                .put("width", item.width).put("height", item.height).also { asset ->
+                    sourceMediaDate(item.takenAt)?.let { asset.put("sourceTimestamp", it) }
+                })
+        }
+        return result(uri.toString(), "Instagram", title, assets).put("analysisProvider", "instagram_story")
     }
 
     private fun shortHash(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
