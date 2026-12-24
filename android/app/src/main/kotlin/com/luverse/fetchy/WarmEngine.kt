@@ -109,6 +109,9 @@ internal class WarmEngine(private val context: Context) {
                 platform.architecture()
                 platform.processor()
                 yt_dlp.parse_options(['--ignore-config'])
+                # Seven copies of 157 translated caption links made up most of a YouTube answer; one kind is used.
+                from yt_dlp.extractor.youtube import YoutubeIE
+                YoutubeIE._SUBTITLE_FORMATS = ('vtt',)
             except Exception:
                 pass
             steps = []

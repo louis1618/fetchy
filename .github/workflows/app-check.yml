@@ -52,12 +52,16 @@ jobs:
           key: trial-key-v1
       - name: Trial build for a phone
         run: |
-          mkdir -p trial-key ~/.android
+          mkdir -p trial-key
           [ -f trial-key/debug.keystore ] || keytool -genkeypair -keystore trial-key/debug.keystore -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=Fetchy trial' -keyalg RSA -keysize 2048 -validity 10000
-          cp trial-key/debug.keystore ~/.android/debug.keystore
+          # Gradle otherwise finds the runner's own key through XDG_CONFIG_HOME.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          mkdir -p "$ANDROID_USER_HOME"
+          cp trial-key/debug.keystore "$ANDROID_USER_HOME/debug.keystore"
           FETCHY_TRIAL=1 flutter build apk --release --split-per-abi --target-platform android-arm64
           mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk fetchy-trial.apk
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -n 1)/apksigner" verify --print-certs fetchy-trial.apk | grep 'CN=Fetchy trial'
       - uses: actions/upload-artifact@v4
         with:
           name: trial

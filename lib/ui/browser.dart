@@ -161,7 +161,10 @@ class _BrowserPageState extends State<_BrowserPage> {
       } on PlatformException catch (failure) {
         if (!mounted || ticket != revision) return;
         setState(() {
-          needsLogin = failure.code == 'login_required';
+          needsLogin = const {
+            'login_required',
+            'bot_check',
+          }.contains(failure.code);
           error = failure.message ?? '미디어를 확인하지 못했어요.';
         });
       } catch (_) {

@@ -14,6 +14,7 @@ internal enum class FailureKind(val code: String, val message: String, val help:
     LIMIT("rate_limit", "플랫폼이 요청을 일시적으로 제한했습니다.", "잠시 기다렸다가 다시 시도하세요.", true),
     MEMBERSHIP("membership", "이 콘텐츠의 이용 권한이 필요합니다.", "해당 멤버십·구매·초대 권한이 있는 계정인지 확인하세요."),
     AUTH("login_required", "이 콘텐츠에는 로그인이 필요합니다.", "설정에서 로그인 상태를 확인하거나 쿠키를 다시 저장하세요."),
+    BOT("bot_check", "플랫폼이 로봇이 아닌지 확인하려고 합니다.", "해당 서비스에 로그인하거나, VPN을 끄거나 다른 네트워크로 바꾼 뒤 다시 시도하세요."),
     AGE("age_restricted", "계정의 연령 확인이 필요한 콘텐츠입니다.", "원본 서비스에서 연령 확인 후 해당 계정의 쿠키를 저장하세요."),
     MISSING("media_missing", "원본 파일이 삭제됐거나 제공되지 않습니다.", "원본 링크를 열어 확인하세요. 스토리는 만료됐을 수 있습니다."),
     FORMAT("format_unavailable", "선택한 원본 형식을 제공하지 않습니다.", "다른 화질·형식 또는 최고 화질을 선택하세요."),
@@ -40,7 +41,8 @@ internal enum class FailureKind(val code: String, val message: String, val help:
                 has("members.only|membership|premium.only|subscriber.only|join this channel|purchase|이용 권한") -> MEMBERSHIP
                 has("age.restrict|confirm your age|verify your age|연령 확인") -> AGE
                 has("drm|encrypted media|보호된 미디어") -> DRM
-                has("login required|log in|logged[ -]in|sign in|authentication|private (video|account)|protected|not a bot|로그인이 필요") -> AUTH
+                has("not a bot") -> BOT
+                has("login required|log in|logged[ -]in|sign in|authentication|private (video|account)|protected|로그인이 필요") -> AUTH
                 has("unsupported (url|link)|지원되지 않는 링크") -> UNSUPPORTED
                 has("requested format|no (video formats|supported original media)|selected (format|asset).*no longer|원본 형식을") -> FORMAT
                 has("not found|unavailable|deleted|http error (404|410)|does not exist|document missing|원본 파일이 삭제") -> MISSING

@@ -113,7 +113,7 @@ def dialogs(rows):
 
 def media(job, case):
     name = job.get('fileName')
-    path = sh(f"find /data/data/{PKG} /data/media/0/Android/media/{PKG} /data/media/0/Android/data/{PKG} -type f -name {shlex.quote(name)} 2>/dev/null | head -1").strip()
+    path = sh(f"find /data/data/{PKG} /data/media/0/Android/media/{PKG} /data/media/0/Android/data/{PKG} -type f -name {shlex.quote(re.sub(r'([][*?\\])', r'\\\1', name))} 2>/dev/null | head -1").strip()
     local = Path('/tmp') / f'{case}.bin'
     if not path:
         return {'saved_file': 'not found on disk'}

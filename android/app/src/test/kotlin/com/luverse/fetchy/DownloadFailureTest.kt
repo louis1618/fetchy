@@ -16,6 +16,7 @@ class DownloadFailureTest {
         val cases = mapOf(
             "HTTP Error 429" to FailureKind.LIMIT, "network timeout" to FailureKind.NETWORK,
             "Sign in to confirm your age" to FailureKind.AGE, "Join this channel to access members-only" to FailureKind.MEMBERSHIP,
+            "Sign in to confirm you’re not a bot. Use --cookies for the authentication" to FailureKind.BOT,
             "login required" to FailureKind.AUTH, "requested format not available" to FailureKind.FORMAT,
             "HTTP Error 404" to FailureKind.MISSING, "DRM encrypted media" to FailureKind.DRM,
             "No space left on device" to FailureKind.SPACE, "Storage migration is pending" to FailureKind.BUSY,
