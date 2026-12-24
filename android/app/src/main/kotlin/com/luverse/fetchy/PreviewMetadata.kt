@@ -56,6 +56,7 @@ internal fun originalPhotoUrl(platform: String, raw: String): String {
     val u = URI(raw)
     require(u.scheme == "https" && !u.host.isNullOrBlank() && u.rawUserInfo == null && u.port in listOf(-1, 443)) { "Invalid original image URL" }
     val domains = when (platform) {
+        "X (Twitter)" -> listOf("pbs.twimg.com")
         "Instagram", "Threads" -> listOf("cdninstagram.com", "fbcdn.net")
         "TikTok" -> listOf("tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "ibytedtos.com", "byteoversea.com", "muscdn.com", "tiktok.com")
         "Pinterest" -> listOf("pinimg.com")

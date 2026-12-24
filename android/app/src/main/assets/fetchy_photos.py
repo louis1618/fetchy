@@ -8,9 +8,10 @@ from yt_dlp.extractor.naver import NaverIE as BaseNaverIE
 from yt_dlp.extractor.pinterest import PinterestIE as BasePinterestIE
 from yt_dlp.extractor.reddit import RedditIE as BaseRedditIE
 from yt_dlp.extractor.tiktok import TikTokIE as BaseTikTokIE
+from yt_dlp.extractor.twitter import TwitterIE as BaseTwitterIE
 from yt_dlp.utils import (
-    ExtractorError, determine_ext, float_or_none, int_or_none, mimetype2ext, parse_iso8601, unescapeHTML, url_or_none,
-    variadic,
+    ExtractorError, determine_ext, float_or_none, int_or_none, mimetype2ext, parse_iso8601, unescapeHTML, unified_timestamp,
+    url_or_none, variadic,
 )
 from yt_dlp.utils.traversal import traverse_obj
 
@@ -232,3 +233,38 @@ class RedditIE(BaseRedditIE, plugin_name='fetchy-post-photos'):
             if entry := original_photo(data['id'], data['url'], title=data.get('title')):
                 entries.append(entry)
         return entries
+
+
+class TwitterIE(BaseTwitterIE, plugin_name='fetchy-post-photos'):
+    """Public posts are read elsewhere; this serves protected ones that the signed-in account may see."""
+
+    def _extract_status(self, twid):
+        self._fetchy_status = super()._extract_status(twid)
+        return self._fetchy_status
+
+    def _real_extract(self, url):
+        twid = self._match_valid_url(url).group('id')
+        status = self._extract_status(twid)
+        media = traverse_obj(status, ('extended_entities', 'media', ..., {dict}))
+        photos = {}
+        name = traverse_obj(status, ('user', 'name', {str}))
+        text = re.sub(r'\s*https?://\S+', '', traverse_obj(status, 'full_text', 'text', expected_type=str) or '').strip()
+        title = ' - '.join(filter(None, (name, text))) or twid
+        for item in media:
+            source = urlparse(item.get('media_url_https') or '')
+            if item.get('type') != 'photo' or source.hostname != 'pbs.twimg.com' or '.' not in source.path:
+                continue
+            path, _, ext = source.path.rpartition('.')
+            size = item.get('original_info') or {}
+            photos[item.get('id_str')] = original_photo(
+                item.get('id_str'), f'https://pbs.twimg.com{path}?format={ext}&name=orig', size.get('width'), size.get('height'), title, ext)
+        if not photos:
+            return super()._real_extract(url)
+        entries = []
+        if len(photos) < len(media):
+            info = super()._real_extract(url)
+            entries = list(info['entries']) if info.get('_type') == 'playlist' else [info]
+        found = {**photos, **{e.get('id'): e for e in entries}}
+        order = [item.get('id_str') for item in media]
+        entries = sorted(found.values(), key=lambda e: order.index(e['id']) if e['id'] in order else len(order))
+        return self.playlist_result(entries, twid, title, timestamp=unified_timestamp(status.get('created_at')))
