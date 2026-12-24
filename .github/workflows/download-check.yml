@@ -36,9 +36,10 @@ jobs:
           export QJS="$RUNNER_TEMP/qjs" LATEST_YTDLP="$RUNNER_TEMP/latest/bin/yt-dlp"
           if [ "${{ matrix.group }}" = cookies ]; then python .github/fetchy-check/cookies.py | tee result-cookies.json
           elif [ "${{ matrix.group }}" = player ]; then
-            for i in 1 2; do
-              PYTHONPATH=android/app/src/main/assets/yt-dlp python .github/fetchy-check/player.py "$QJS" bundled || true
-              "$RUNNER_TEMP/latest/bin/python" .github/fetchy-check/player.py "$QJS" newest || true
+            OLD=https://www.youtube.com/s/player/631d3938/player_ias.vflset/en_US/base.js
+            for u in TODAY $OLD; do
+              PYTHONPATH=android/app/src/main/assets/yt-dlp python .github/fetchy-check/player.py "$QJS" bundled ${u#TODAY} || true
+              "$RUNNER_TEMP/latest/bin/python" .github/fetchy-check/player.py "$QJS" newest ${u#TODAY} || true
             done
           else python .github/fetchy-check/probe.py ${{ matrix.group }} result-${{ matrix.group }}.json; fi
       - uses: actions/upload-artifact@v4

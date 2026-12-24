@@ -18,8 +18,11 @@ class Log:
 with YoutubeDL({'js_runtimes': {'quickjs': {'path': sys.argv[1]}}, 'logger': Log(), 'cachedir': False}) as y:
     ie = y.get_info_extractor('Youtube')
     ie.initialize()
-    raw = ie._download_player_url('player')
-    url = ie._construct_player_url(player_url=raw) if raw else None
+    if len(sys.argv) > 3:
+        url = sys.argv[3]
+    else:
+        page = ie._download_webpage('https://www.youtube.com/iframe_api', 'player')
+        url = 'https://www.youtube.com/s/player/%s/player_ias.vflset/en_US/base.js' % ie._search_regex(r'player\\?/([0-9a-f]{8})\\?/', page, 'player id')
     print('PLAYER', sys.argv[2], __version__, url)
     try:
         code = ie._load_player('player', url)
