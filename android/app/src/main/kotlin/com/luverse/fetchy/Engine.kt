@@ -127,7 +127,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             .put("ffprobe", File(context.applicationInfo.nativeLibraryDir, "libffprobe.so").canExecute())
     } catch (e: Exception) { failures.record("engine_start", "", e); JSONObject().put("status", "unavailable").put("error", "Bundled media engine could not initialize") }
 
-    private fun request(url: String?, analysis: Boolean = false): YoutubeDLRequest {
+    private fun request(url: String?, analysis: Boolean = false, scripts: Boolean = true): YoutubeDLRequest {
         val cache = File(context.noBackupFilesDir, "extractor-cache")
         // The wrapper disables yt-dlp's player/EJS cache unless --cache-dir is explicit.
         // Keep reusable public player processing, without reducing clients or formats.
@@ -145,8 +145,10 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
             .addOption("--plugin-dirs", File(context.noBackupFilesDir, "fetchy-extractors").absolutePath)
             .addOption("--socket-timeout", if (analysis) 8 else 20).addOption("--retries", if (analysis) 1 else 3)
             .addOption("--extractor-retries", if (analysis) 0 else 3)
-            // The wrapper appends its own QuickJS and the last value wins; commands follow all options.
-            .addCommands(listOf("--js-runtimes", "quickjs:${File(context.applicationInfo.nativeLibraryDir, "libfetchyqjs.so").absolutePath}"))
+        // The wrapper appends its own QuickJS and the last value wins; commands follow all options.
+        // Without any runtime yt-dlp also skips starting each one just to read its version.
+        req.addCommands(if (scripts) listOf("--js-runtimes", "quickjs:${File(context.applicationInfo.nativeLibraryDir, "libfetchyqjs.so").absolutePath}")
+            else listOf("--no-js-runtimes"))
         return req
     }
 
@@ -326,7 +328,9 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         val quickYouTube = platform == "YouTube" && !analyzeAsPlaylist(uri) && !fullFormats
         fun extract(api: String = "", source: URI = uri, useCookies: Boolean = api != "syndication",
             quick: Boolean = false, owner: Active = running ?: Active()): JSONObject {
-            val req = request(source.toString(), analysis = true).addOption("--dump-single-json").addOption("--skip-download")
+            val req = request(source.toString(), analysis = true, scripts = !quick).addOption("--dump-single-json").addOption("--skip-download")
+                // We list every format ourselves; the default choice would start FFmpeg to see if it can merge.
+                .addOption("-f", "b/bv/ba")
             // The HLS list costs a request and repeats the same qualities without the fast range transfer.
             // YouTube reports its bot and login checks this way; keep that reason instead of "no formats".
             if (!xPost && platform != "YouTube") req.addOption("--ignore-no-formats-error")

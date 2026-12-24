@@ -1,6 +1,7 @@
 package com.luverse.fetchy
 
 import android.content.Context
+import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLException
 import com.yausername.youtubedl_android.YoutubeDLResponse
@@ -68,6 +69,7 @@ internal class WarmEngine(private val context: Context) {
         val out = StringBuffer(); val err = StringBuffer()
         fun reader(stream: java.io.InputStream, target: StringBuffer) = Thread {
             runCatching { stream.bufferedReader().useLines { lines -> for (line in lines) {
+                if (line.startsWith(STEPS)) { Log.i("FetchyEngine", "steps ${line.removePrefix(STEPS)}"); continue }
                 target.append(line).append('\n'); onLine?.invoke(line)
             } } }
         }.apply { isDaemon = true; start() }
@@ -86,6 +88,8 @@ internal class WarmEngine(private val context: Context) {
     private companion object {
         const val IDLE_MINUTES = 3L
         const val ACCEPTED = "FETCHY_ACCEPTED"
+        /** When each connection or helper process began, by host name only, to find what a slow check waited for. */
+        const val STEPS = "FETCHY_STEPS "
         val SCRIPT = """
             import sys
             sys.dont_write_bytecode = False
@@ -97,11 +101,29 @@ internal class WarmEngine(private val context: Context) {
                     __import__('yt_dlp.extractor.' + name)
                 except Exception:
                     pass
+            import time
+            steps = []
+            def step(event, args):
+                if event == 'socket.getaddrinfo':
+                    name = str(args[0])
+                elif event == 'socket.connect':
+                    name = 'v6' if ':' in str(args[1][0]) else 'v4'
+                elif event == 'subprocess.Popen':
+                    name = 'run'
+                else:
+                    return
+                if len(steps) < 40:
+                    steps.append('%s@%d' % (name, (time.monotonic() - began) * 1000))
             line = sys.stdin.buffer.readline()
             if line:
                 print('$ACCEPTED', file=sys.stderr, flush=True)
+                began = time.monotonic()
+                sys.addaudithook(step)
                 sys.argv = ['yt-dlp'] + json.loads(line)
-                yt_dlp.main()
+                try:
+                    yt_dlp.main()
+                finally:
+                    print('$STEPS' + ' '.join(steps), file=sys.stderr, flush=True)
         """.trimIndent() + "\n"
     }
 }
