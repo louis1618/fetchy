@@ -180,6 +180,9 @@ def one(case, url):
         shot(case + '-end')
         picture(case + '-end')
     row['log'] = logs()
+    for line in row['log']:
+        if m := re.search(r'FetchySelection frame elapsedMs=(\d+)', line):
+            row['analysis_s'] = round(int(m.group(1)) / 1000, 1)
     return row
 
 
@@ -226,26 +229,35 @@ def login_pages():
 def library():
     sh('am force-stop ' + PKG)
     sh(f'am start -W -n {PKG}/.MainActivity')
-    if b := wait_for(' 영상'):
-        step('library')
+    if not (b := wait_for(' 영상')):
+        return step('library-empty')
+    step('library')
+    tap(b)
+    if b := wait_for('재생', limit=15):
         tap(b)
-        time.sleep(3)
+        time.sleep(4)
+        # The ten-second clip is still running, or has just finished, when the clock has moved.
+        times = [r['text'] for r in ui() if re.fullmatch(r'\d+:\d\d', r['text'])]
         step('playing')
-        print('PLAY ' + json.dumps({'player': 'MediaPlayer' in sh('dumpsys audio | grep -i "u/pid" | grep started') or sh('dumpsys audio | grep -c "state:started"').strip()}), flush=True)
-    else:
-        step('library-empty')
+        print('PLAY ' + json.dumps({'clock': times, 'moved': any(t not in ('0:00', '0:10') for t in times)}), flush=True)
 
 
 def copied():
     # A link copied inside the app's own field stands in for one copied elsewhere.
     sh('am force-stop ' + PKG)
     sh(f'am start -W -n {PKG}/.MainActivity')
-    if b := wait_for('직접', '주소 입력', '링크 입력'):
+    if b := wait_for('링크 직접 입력'):
         tap(b)
-        time.sleep(2)
-        sh("input text 'https://x.com/carrotsprout_/status/1577924293023133696'")
-        sh('input keycombination 113 29; input keycombination 113 31')
+        if b := wait_for('https://', '주소', limit=10):
+            tap(b)
         time.sleep(1)
+        sh("input text 'https://x.com/carrotsprout_/status/1577924293023133696'")
+        time.sleep(1)
+        sh('input keycombination 113 29')
+        sh('input keycombination 113 31')
+        time.sleep(1)
+        step('copying')
+    print('CLIP', re.sub(r'\s+', ' ', sh('dumpsys clipboard | head -20'))[:400], flush=True)
     sh('am force-stop ' + PKG)
     sh(f'am start -W -n {PKG}/.MainActivity')
     print('COPIED ' + json.dumps({'offered': wait_for('방금 복사한', limit=20) is not None}), flush=True)
@@ -289,7 +301,7 @@ def main():
         (OUT / 'device.json').write_text(json.dumps(results, ensure_ascii=False, indent=1))
     # The same direct file twice without closing the app in between.
     if sys.argv[2] == 'files':
-        r = one('second-share-open-app', W3 + 'mov_bbb.mp4')
+        r = one('second-share-open-app', W3 + 'pic_trulli.jpg')
         print('DEV ' + json.dumps(r, ensure_ascii=False), flush=True)
         library()
         copied()

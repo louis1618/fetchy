@@ -127,6 +127,12 @@ class _FetchyAppState extends State<FetchyApp> with WidgetsBindingObserver {
     shareMode = WidgetsBinding.instance.platformDispatcher.defaultRouteName
         .contains('share');
     subscription = bridge.snapshots.listen(applySnapshot, onError: showError);
+    bridge.onShared((text) {
+      if (!mounted) return;
+      navigator.currentState?.popUntil((route) => route.isFirst);
+      dropLink();
+      unawaited(check(text));
+    });
     initialize();
   }
 
@@ -420,6 +426,9 @@ class _FetchyAppState extends State<FetchyApp> with WidgetsBindingObserver {
     int? quality,
   }) {
     final formats = formatsFor(asset, mediaKind);
+    if (formats.any((f) => f['silent'] != true)) {
+      formats.removeWhere((f) => f['silent'] == true);
+    }
     if (mediaKind == 'video' && quality == null) {
       final automatic = formats
           .where((f) => f['automatic'] == true)

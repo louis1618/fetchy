@@ -53,6 +53,8 @@ private class LoginView(context: Context, private val channel: MethodChannel, pr
     private val googleSignIn = Regex("accounts\\.google\\.(com?\\.)?[a-z]{2}")
     private var loading = true
     private var failed = false
+    private var refused = false
+    private var triedFront = false
     private var lastMarker = ""
     private val watch = object : Runnable {
         override fun run() {
@@ -88,15 +90,26 @@ private class LoginView(context: Context, private val channel: MethodChannel, pr
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 loading = true
                 failed = false
+                refused = false
                 if (!permitted(Uri.parse(url))) {
                     view.stopLoading()
                     channel.invokeMethod("blocked", null)
                 } else report(url)
             }
-            override fun onPageCommitVisible(view: WebView, url: String) { loading = false; report(url) }
+            override fun onPageCommitVisible(view: WebView, url: String) { loading = false; failed = failed || refused; report(url) }
             override fun onPageFinished(view: WebView, url: String) { loading = false; report(url) }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) { loading = false; failed = true; report(request.url.toString()) }
+            }
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (!request.isForMainFrame || response.statusCode < 400) return
+                // A site that is turning visitors away often still opens its front page, which leads to the same form.
+                if (!triedFront && request.url.toString() == CookieVault.signInUrl(platform)) {
+                    triedFront = true
+                    this@LoginView.handler.post { web.loadUrl(CookieVault.loginUrl(platform)) }
+                } else if (response.statusCode == 429 || response.statusCode >= 500) {
+                    refused = true; loading = false; failed = true; report(request.url.toString())
+                }
             }
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 handler.cancel()
@@ -106,7 +119,7 @@ private class LoginView(context: Context, private val channel: MethodChannel, pr
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "back" -> { val back = web.canGoBack(); if (back) web.goBack(); result.success(back) }
-                "reload" -> { if (web.url.isNullOrBlank()) open() else web.reload(); result.success(null) }
+                "reload" -> { triedFront = false; if (web.url.isNullOrBlank()) open() else web.reload(); result.success(null) }
                 else -> result.notImplemented()
             }
         }

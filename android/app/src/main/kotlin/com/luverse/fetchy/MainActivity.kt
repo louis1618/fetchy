@@ -17,6 +17,7 @@ open class MainActivity : FlutterActivity() {
     private lateinit var runtime: FetchyRuntime
     private var events: EventChannel.EventSink? = null
     private var pendingPicker: MethodChannel.Result? = null
+    protected var native: MethodChannel? = null
     private var pendingClipboard: MethodChannel.Result? = null
     private var cookiePlatform: String? = null
     private var pickerMigrate = false
@@ -39,7 +40,7 @@ open class MainActivity : FlutterActivity() {
             override fun onListen(arguments: Any?, sink: EventChannel.EventSink) { events = sink; runtime.addListener(listener) }
             override fun onCancel(arguments: Any?) { runtime.removeListener(listener); events = null }
         })
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.luverse.fetchy/native").setMethodCallHandler(::handle)
+        native = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.luverse.fetchy/native").also { it.setMethodCallHandler(::handle) }
     }
     override fun onResume() {
         super.onResume()
@@ -251,4 +252,10 @@ open class MainActivity : FlutterActivity() {
 class ShareActivity : MainActivity() {
     override fun getInitialRoute() = "/share"
     override fun getBackgroundMode() = BackgroundMode.transparent
+    /** A second link shared while the window is still open replaces the first one. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { native?.invokeMethod("shared", it.toString()) }
+    }
 }

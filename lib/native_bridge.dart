@@ -8,6 +8,12 @@ class NativeBridge {
   Future<dynamic> call(String method, [Map<String, dynamic>? arguments]) =>
       methods.invokeMethod<dynamic>(method, arguments);
 
+  /// Another link arrived in the share window that is already open.
+  void onShared(void Function(String text) handle) =>
+      methods.setMethodCallHandler((call) async {
+        if (call.method == 'shared') handle('${call.arguments}');
+      });
+
   Stream<Map<String, dynamic>> get snapshots =>
       events.receiveBroadcastStream().map(asMap);
 }

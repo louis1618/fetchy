@@ -322,6 +322,18 @@ void main() {
     });
   });
 
+  testWidgets('a second link shared into the open window replaces the first', (
+    tester,
+  ) async {
+    await share(tester);
+    const next = 'https://www.instagram.com/p/second/';
+    unawaited(native(NativeBridge.methods, 'shared', next));
+    await tester.pumpAndSettle();
+    expect(count('analyze'), 2);
+    expect(sent('analyze')['url'], next);
+    expect(saveButton(), findsOneWidget);
+  });
+
   group('choosing and saving', () {
     testWidgets('the best source at the default quality wins', (tester) async {
       Map<String, dynamic> format(String id, int height, [int bitrate = 0]) => {
@@ -337,6 +349,10 @@ void main() {
           {...format('preview', 1080, 500000), 'directUrl': link},
           format('full', 1080, 2100000),
           format('over-limit', 2160, 5000000),
+        ],
+        'with-sound': [
+          {...format('mute', 1080, 900000), 'silent': true},
+          format('with-sound', 0),
         ],
         'resolved': [
           format('manifest', 1080),
