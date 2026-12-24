@@ -13,6 +13,10 @@ PKG = 'com.luverse.fetchy'
 DONE = {'completed', 'failed', 'canceled'}
 W3 = 'https://www.w3schools.com/html/'
 SETS = {
+    'files': [('direct-video', W3 + 'mov_bbb.mp4'), ('direct-image', W3 + 'pic_trulli.jpg')],
+    'x': [('x-video', 'https://x.com/perrypumas/status/1065692031626829824'), ('x-photos', 'https://x.com/perrypumas/status/894001459754180609')],
+    'instagram': [('ig-reel', 'https://www.instagram.com/reel/DaupWjVARQ_/'), ('ig-photo', 'https://www.instagram.com/p/BoHk1haB5tM/')],
+    'engine': [('youtube-video', 'https://www.youtube.com/watch?v=jNQXAC9IVRw'), ('streamable', 'https://streamable.com/dnd1')],
     'basic': [
         ('direct-video', W3 + 'mov_bbb.mp4'),
         ('direct-image', W3 + 'pic_trulli.jpg'),
@@ -155,6 +159,7 @@ def logs():
 
 
 def main():
+    print('start', time.strftime('%X'), flush=True)
     print('device', sh('getprop ro.build.version.sdk; getprop ro.product.cpu.abi').split(), flush=True)
     adb('root'); time.sleep(3); adb('wait-for-device')
     print(adb('install', '-r', sys.argv[3], timeout=240).strip(), flush=True)

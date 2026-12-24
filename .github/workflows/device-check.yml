@@ -6,18 +6,19 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: download-check-device
+  group: download-check-device-2
   cancel-in-progress: true
 env:
   ANDROID_AVD_HOME: /home/runner/avd
 jobs:
   released-app:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         api: [36, 33]
+        set: [files, x, instagram, engine]
     steps:
       - uses: actions/checkout@v4
       - name: Emulator
@@ -43,10 +44,10 @@ jobs:
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
           sleep 10
-          python3 .github/fetchy-check/device.py out basic "$RUNNER_TEMP/fetchy.apk"
+          python3 .github/fetchy-check/device.py out ${{ matrix.set }} "$RUNNER_TEMP/fetchy.apk"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: device-${{ matrix.api }}
+          name: device-${{ matrix.api }}-${{ matrix.set }}
           path: out
           retention-days: 14
