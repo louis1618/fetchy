@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [player]
+        group: [player, stable]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,7 +28,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/qjs"
           # Newest engine, only as a second opinion on links the bundled one cannot open.
           python -m venv "$RUNNER_TEMP/latest"
-          "$RUNNER_TEMP/latest/bin/pip" install -q --pre 'yt-dlp[default,curl-cffi]'
+          "$RUNNER_TEMP/latest/bin/pip" install -q 'yt-dlp[default,curl-cffi]'
           python android/app/src/main/assets/yt-dlp --version
           "$RUNNER_TEMP/latest/bin/yt-dlp" --version
       - name: Check

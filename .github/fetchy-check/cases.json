@@ -964,5 +964,45 @@
   "urls": [
    "https://rumble.com/embed/v5pv5f"
   ]
+ },
+ {
+  "id": "s-naver",
+  "group": "stable",
+  "service": "Naver TV",
+  "kind": "영상",
+  "want": "video",
+  "urls": [
+   "https://tv.naver.com/v/67838091"
+  ]
+ },
+ {
+  "id": "s-ok",
+  "group": "stable",
+  "service": "OK.ru",
+  "kind": "영상",
+  "want": "video",
+  "urls": [
+   "https://ok.ru/video/20079905452"
+  ]
+ },
+ {
+  "id": "s-space",
+  "group": "stable",
+  "service": "X",
+  "kind": "스페이스 /peek 링크",
+  "want": "audio",
+  "urls": [
+   "https://x.com/i/spaces/1OwxWwQOPlNxQ/peek"
+  ]
+ },
+ {
+  "id": "s-kick",
+  "group": "stable",
+  "service": "Kick",
+  "kind": "클립",
+  "want": "video",
+  "urls": [
+   "https://kick.com/spreen/clips/clip_01J8RGZRKHXHXXKJEHGRM932A5"
+  ]
  }
 ]
