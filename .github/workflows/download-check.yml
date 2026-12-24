@@ -2,7 +2,7 @@ name: download-check
 on:
   push:
     branches: [test/download-check]
-    paths: ['.github/fetchy-check/probe.py', '.github/fetchy-check/cases.json', '.github/fetchy-check/cookies.py']
+    paths: ['.github/fetchy-check/probe.py', '.github/fetchy-check/cases.json', '.github/fetchy-check/cookies.py', '.github/fetchy-check/player.py']
 permissions:
   contents: read
 concurrency:
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [cookies]
+        group: [player]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -35,6 +35,11 @@ jobs:
         run: |
           export QJS="$RUNNER_TEMP/qjs" LATEST_YTDLP="$RUNNER_TEMP/latest/bin/yt-dlp"
           if [ "${{ matrix.group }}" = cookies ]; then python .github/fetchy-check/cookies.py | tee result-cookies.json
+          elif [ "${{ matrix.group }}" = player ]; then
+            for i in 1 2; do
+              PYTHONPATH=android/app/src/main/assets/yt-dlp python .github/fetchy-check/player.py "$QJS" bundled || true
+              "$RUNNER_TEMP/latest/bin/python" .github/fetchy-check/player.py "$QJS" newest || true
+            done
           else python .github/fetchy-check/probe.py ${{ matrix.group }} result-${{ matrix.group }}.json; fi
       - uses: actions/upload-artifact@v4
         if: always()
