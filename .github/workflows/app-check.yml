@@ -45,6 +45,24 @@ jobs:
           name: apk
           path: build/app/outputs/flutter-apk/app-*-release.apk
           retention-days: 14
+      # Installs beside the released app. Its own key is kept so that a newer trial can update an older one.
+      - uses: actions/cache@v4
+        with:
+          path: trial-key
+          key: trial-key-v1
+      - name: Trial build for a phone
+        run: |
+          mkdir -p trial-key ~/.android
+          [ -f trial-key/debug.keystore ] || keytool -genkeypair -keystore trial-key/debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -dname 'CN=Fetchy trial' -keyalg RSA -keysize 2048 -validity 10000
+          cp trial-key/debug.keystore ~/.android/debug.keystore
+          FETCHY_TRIAL=1 flutter build apk --release --split-per-abi --target-platform android-arm64
+          mv build/app/outputs/flutter-apk/app-arm64-v8a-release.apk fetchy-trial.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial
+          path: fetchy-trial.apk
+          retention-days: 14
   device:
     needs: build
     runs-on: ubuntu-latest
@@ -88,6 +106,16 @@ jobs:
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
           sleep 10
+          # The same check without the emulator, to tell a slow app from a limited runner address.
+          if [ "${{ matrix.set }}" = engine ]; then
+            for id in jNQXAC9IVRw dQw4w9WgXcQ tPEE9ZwTmy0; do
+              start=$(date +%s%N)
+              timeout 60 python3 android/app/src/main/assets/yt-dlp --ignore-config --no-playlist --no-js-runtimes --socket-timeout 8 --retries 1 --extractor-retries 0 \
+                -f b/bv/ba --print '%(id)s %(height)s' --extractor-args 'youtube:player_client=visionos;player_skip=js;skip=hls,dash' \
+                "https://www.youtube.com/watch?v=$id" 2>&1 | cut -c1-200 | sed 's/^/HOST /' || true
+              echo "HOST $id $(( ($(date +%s%N) - start) / 1000000 )) ms"
+            done
+          fi
           python3 .github/fetchy-check/device.py out ${{ matrix.set }} apk/app-x86_64-release.apk
       - uses: actions/upload-artifact@v4
         if: always()

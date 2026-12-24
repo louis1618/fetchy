@@ -15,7 +15,7 @@ import java.io.FileNotFoundException
 /** Exposes only Fetchy's automatic media directory through the existing SAF storage pipeline. */
 class FetchyDocumentsProvider : DocumentsProvider() {
     companion object {
-        const val AUTHORITY = "com.luverse.fetchy.documents"
+        const val AUTHORITY = "${BuildConfig.APPLICATION_ID}.documents"
         private const val ROOT = "fetchy"
         fun treeUri(): Uri = DC.buildTreeDocumentUri(AUTHORITY, ROOT)
 

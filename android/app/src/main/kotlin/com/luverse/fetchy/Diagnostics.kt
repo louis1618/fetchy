@@ -31,7 +31,7 @@ internal class Diagnostics(private val context: Context, private val store: Stor
         directory.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 86400000 }?.forEach { it.delete() }
         val file = File.createTempFile("fetchy-diagnostic-", ".json", directory)
         file.writeText(report(engine, jobId).toString(2))
-        val uri = FileProvider.getUriForFile(context, "com.luverse.fetchy.share", file)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.share", file)
         val intent = Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, uri)
             .apply { clipData = ClipData.newRawUri("Fetchy 진단", uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         context.startActivity(Intent.createChooser(intent, "문제 진단 공유").apply {

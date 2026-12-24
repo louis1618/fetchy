@@ -190,9 +190,9 @@ extension _FetchyDownloadExtras on _FetchyAppState {
                 style: TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
-            if ('${settings['rootUri']}'.startsWith(
-              'content://com.luverse.fetchy.documents/',
-            ))
+            if (RegExp(
+              r'^content://com\.luverse\.fetchy(\.trial)?\.documents/',
+            ).hasMatch('${settings['rootUri']}'))
               const Padding(
                 padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Text('자동 폴더에 남은 파일은 앱 삭제 시 함께 삭제됩니다.'),

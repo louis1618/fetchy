@@ -102,6 +102,15 @@ internal class WarmEngine(private val context: Context) {
                 except Exception:
                     pass
             import time
+            # Work every request repeats. yt-dlp asks two helper programs about the platform each time.
+            try:
+                import functools, platform
+                platform.architecture = functools.lru_cache(platform.architecture)
+                platform.architecture()
+                platform.processor()
+                yt_dlp.parse_options(['--ignore-config'])
+            except Exception:
+                pass
             steps = []
             def step(event, args):
                 if event == 'socket.getaddrinfo':
