@@ -138,6 +138,8 @@ yt-dlp APK asset은 `#!/usr/bin/env python3\n` 23바이트가 앞에 있는 zipa
 
 [fetchy_photos.py](../android/app/src/main/assets/fetchy_photos.py)는 TikTok `imagePost.images.imageURL`, Pinterest `images.orig`, Reddit `gallery_data`의 유효한 원본·직접 이미지 게시물, Bluesky 레코드의 원본 blob을 보존합니다. TikTok 사진 링크는 독립적인 `TikTokPhotoIE`로 등록합니다. 기본 lazy 추출기 정규식은 사진 경로를 선택하지 않기 때문입니다. 사진 게시물 음악은 별도 오디오 자산이며 활성 탭의 선택만 등록하는 기존 UI를 사용합니다.
 
+[fetchy_posts.py](../android/app/src/main/assets/fetchy_posts.py)는 번들 yt-dlp가 받지 못하는 공개 글을 맡습니다. Threads, 네이버 블로그·카페, Telegram, Imgur, Flickr, WordPress는 글 페이지에서 사진과 영상을 읽고, Rumble은 공개 임베드에서 영상 파일을 읽습니다. 앱은 세 확장을 `fetchy-extractors`에 함께 설치합니다.
+
 [Instagram 확장](../android/app/src/main/assets/fetchy_instagram_story.py)은 스토리 사진 외에 인증 API의 `media_type=1` 게시물·캐러셀 사진도 보존합니다. `fetchy_original_image`와 `fetchy-image` 형식이 모두 있는 결과만 공통 사진 경로로 전달하고 플랫폼 CDN/원본 blob 주소를 검증합니다. OG 이미지·영상 포스터를 다운로드 원본으로 승격하지 않습니다. 사진 분석에는 `--ignore-no-formats-error`를 사용하지만 파서가 유효한 원본을 찾지 못하면 여전히 실패합니다.
 
 공통 포맷 파서는 코덱 이름이 없는 Naver TV 포맷의 실제 해상도·오디오 비트레이트도 사용하며 명시적인 `none`은 그대로 존중합니다. 영상·오디오가 합쳐진 포맷만 있는 경우에도 해당 영상에서 M4A·MP3·Opus를 추출하는 선택을 제공합니다. 명시적인 오디오 전용 포맷이 있으면 기존 선택을 재사용합니다. 전송·변환·파일 검증·SAF 게시·작업 복구는 기존 실행기를 그대로 사용합니다. 분석 캐시 키는 새 규칙에 맞춰 갱신하며 다운로드 작업/파일 DB 마이그레이션은 필요하지 않습니다.

@@ -9,7 +9,7 @@ YouTube, Instagram, TikTok, X, Reddit, Pinterest, Facebook, Bluesky, Twitch, Vim
 ## Features
 
 - 링크 붙여넣기·공유, 미리보기, 미디어·화질·포맷 선택. 영상/오디오 탭은 선택한 유형만 저장하며 화질은 설정값 또는 최고 화질로 자동 선택합니다.
-- Threads, 네이버 블로그·카페 공개 글, Telegram, Imgur, Flickr, WordPress, Reddit의 사진도 게시물에 실린 원본으로 저장합니다.
+- Threads, 네이버 블로그·카페 공개 글, Telegram, Imgur, Flickr, WordPress, Reddit의 사진도 공개된 가장 큰 크기로 저장합니다.
 - 진행률을 확인하며 개별 다운로드를 대기열에 넣고 일시정지·재개·취소·재시도하거나 백그라운드에서 실행합니다.
 - 미디어와 선택 자막(SRT/VTT)을 저장하고, 오디오 태그·커버를 추가하며 영상·오디오를 앱에서 재생합니다.
 - 폴더와 하위 폴더, 즐겨찾기를 관리하고 Android 저장소 앱에서 파일을 열거나 공유합니다.
