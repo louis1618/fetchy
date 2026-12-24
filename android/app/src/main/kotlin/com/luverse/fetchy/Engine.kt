@@ -327,9 +327,10 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         fun extract(api: String = "", source: URI = uri, useCookies: Boolean = api != "syndication",
             quick: Boolean = false, owner: Active = running ?: Active()): JSONObject {
             val req = request(source.toString(), analysis = true).addOption("--dump-single-json").addOption("--skip-download")
+            // The HLS list costs a request and repeats the same qualities without the fast range transfer.
             // YouTube reports its bot and login checks this way; keep that reason instead of "no formats".
             if (!xPost && platform != "YouTube") req.addOption("--ignore-no-formats-error")
-            if (quick) req.addOption("--extractor-args", "youtube:player_client=visionos;player_skip=js")
+            if (quick) req.addOption("--extractor-args", "youtube:player_client=visionos;player_skip=js;skip=hls,dash")
             if (analyzeAsPlaylist(uri)) req.addOption("--yes-playlist").addOption("--playlist-end", 100)
             else req.addOption("--no-playlist")
             if (api.isNotEmpty()) req.addOption("--extractor-args", "twitter:api=$api")
@@ -1024,6 +1025,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
 
     private fun execute(req: YoutubeDLRequest, a: Active, id: String, url: String, useCookies: Boolean = true,
         timeoutMs: Long = 0, callback: ((Float, Long, String) -> Unit)? = null): com.yausername.youtubedl_android.YoutubeDLResponse {
+        val calledAt = SystemClock.elapsedRealtime()
         val spare = warm.take()
         val processId = spare?.token ?: id
         a.processId = processId
@@ -1061,6 +1063,7 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
                     if (a.canceled.get()) destroy(id) else callback?.invoke(p, eta, line)
                 }
             }
+            Log.i("FetchyEngine", "finished warm=${spare != null} waitedMs=${startedAt - calledAt} elapsedMs=${SystemClock.elapsedRealtime() - startedAt} bytes=${response.out.length}")
             checkCanceled(a)
             if (timedOut.get()) throw IOException("Media analysis timed out")
             return response
