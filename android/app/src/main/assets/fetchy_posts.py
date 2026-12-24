@@ -96,8 +96,12 @@ class NaverBlogIE(NaverBaseIE, Post):
         match, query = self._match_valid_url(url), parse_qs(urlparse(url).query)
         post_id = match.group('id') or match.group('id2')
         blog = match.group('blog') or traverse_obj(query, ('blogId', 0))
-        page = self._download_webpage('https://blog.naver.com/PostView.naver', post_id,
-                                      query={'blogId': blog, 'logNo': post_id}, headers=PAGE)
+        # Naver now and then refuses one of its two sites for a moment. Both carry the same post.
+        for host in ('blog.naver.com', 'm.blog.naver.com'):
+            page = self._download_webpage(f'https://{host}/PostView.naver', post_id, fatal=host.startswith('m.'),
+                                          query={'blogId': blog, 'logNo': post_id}, headers=PAGE)
+            if page:
+                break
         title = self._og_search_title(page, default=None) or post_id
         # Neighbouring posts are on the page too; everything of this one is inside its own frame.
         start = page.find(f'post-view{post_id}')
