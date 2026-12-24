@@ -67,7 +67,7 @@ See [ui-redesign.md](ui-redesign.md). Flutter presentation is split across `lib/
 
 ## 공개 미디어 접근과 공유 분석
 
-- X: `https://api.fxtwitter.com/i/status/{postId}` → `tweet.media.all`의 원본 → 실패 시 `https://api.vxtwitter.com/i/status/{postId}`(`vxTweet`이 같은 모양으로 바꿈) → 실패 시 기기 내 yt-dlp `twitter:api=syndication` → 기본 추출기. 보조 API 요청은 고정 헤더와 게시물 ID만 사용하며 CookieVault에 접근하지 않습니다. 민감 콘텐츠 플래그로 미디어를 임의 차단하지 않습니다. X는 민감한 글을 비로그인 요청에 숨기므로 이 두 조회가 막히면 로그인이 필요합니다. 글 자체에 미디어가 없으면 인용한 글의 미디어를 씁니다(`xPostMedia`).
+- X: `https://api.fxtwitter.com/i/status/{postId}` → `tweet.media.all`의 원본 → 실패하거나 0.8초 안에 답이 없으면 `https://api.vxtwitter.com/i/status/{postId}`를 함께 조회. 화질 목록이 모두 있는 첫 답을 1.8초까지 우선하고, 그 뒤에는 두 번째 답(최고 화질 하나)을 사용(`vxTweet`이 같은 모양으로 바꿈) → 실패 시 기기 내 yt-dlp `twitter:api=syndication` → 기본 추출기. 보조 API 요청은 고정 헤더와 게시물 ID만 사용하며 CookieVault에 접근하지 않습니다. 민감 콘텐츠 플래그로 미디어를 임의 차단하지 않습니다. X는 민감한 글을 비로그인 요청에 숨기므로 이 두 조회가 막히면 로그인이 필요합니다. 글 자체에 미디어가 없으면 인용한 글의 미디어를 씁니다(`xPostMedia`).
 - X 영상 원본은 HTTPS `video.twimg.com` MP4, 사진은 `pbs.twimg.com/media/`만 허용합니다. HLS·외부 URL·미리보기는 원본으로 선택하지 않습니다. `/vid/가로x세로/`와 `/vid/avc1/가로x세로/`를 읽어 실제 화질을 분류합니다. 영상 화질 ID는 CDN 경로로, 자산 ID는 게시물·미디어 ID로 고정합니다. URL 만료 재분석에서도 같은 선택이 있어야 이어서 처리하며 원래 선택 객체에 검증 메타데이터를 반영합니다. `/video/N`, `/photo/N`, `/i/web/status/`도 처리합니다.
 - 영상에서 선택한 M4A/MP3/Opus는 기존 직접 다운로드·FFmpeg 오디오 추출 경로를 사용합니다. GIF에는 오디오 출력을 만들지 않습니다. yt-dlp syndication 분석에서 고른 형식은 다운로드에도 같은 옵션과 익명 모드를 보존합니다.
 - 공유 진입 시 설정 스냅샷과 분석을 병렬 요청하되, 저장된 화질 설정을 적용한 뒤 기본 선택을 결정합니다. 엔진 버전 조회는 분석 대기열을 점유하지 않습니다. Activity 종료/새 분석 시 이전 작업을 취소하며 아직 실행하지 않은 예약도 정리합니다.

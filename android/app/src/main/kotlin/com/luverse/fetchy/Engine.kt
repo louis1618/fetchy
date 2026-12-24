@@ -778,14 +778,41 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
     private fun analyzeX(uri: URI, a: Active): JSONObject {
         val status = Regex("/status(?:es)?/(\\d+)(?:/|$)").find(uri.path)?.groupValues?.get(1)
             ?: throw IOException("X post ID is missing")
-        // X hides sensitive posts from visitors, so for those these two are the only public answers.
-        // Ad blockers and some networks refuse one of them.
-        return try { parseXMedia(uri, publicJson("https://api.fxtwitter.com/i/status/$status", a, 4000)) }
-        catch (e: Exception) {
-            checkCanceled(a)
-            failures.record("x_first_lookup", "X (Twitter)", e)
-            parseXMedia(uri, vxTweet(publicJson("https://api.vxtwitter.com/i/status/$status", a, 4000))).put("analysisProvider", "vxtwitter")
+        fun lookup(name: String, read: (JSONObject) -> JSONObject): Pending = Active().let { own ->
+            Pending(own, FutureTask { parseXMedia(uri, read(publicJson("https://api.$name.com/i/status/$status", own, 4000))).put("analysisProvider", name) }).also {
+                Thread(it.task, "fetchy-x").apply { isDaemon = true; start() }
+            }
         }
+        // X hides sensitive posts from visitors, so for those these two are the only public answers.
+        // Ad blockers and some networks refuse one of them, or never answer; the second one does not wait for that.
+        // Only the first one lists every quality, so its answer is preferred while it is not late.
+        val began = SystemClock.elapsedRealtime()
+        fun spent() = SystemClock.elapsedRealtime() - began
+        val first = lookup("fxtwitter") { it }
+        val open = mutableListOf(first)
+        var second: Pending? = null
+        var spare: JSONObject? = null
+        var error: Exception = IOException("X metadata request timed out")
+        try {
+            while (spent() < X_LOOKUP_LIMIT_MS) {
+                for (check in open.toList()) {
+                    try {
+                        val answer = await(check, a, 50) ?: continue
+                        if (check === first) return answer
+                        spare = answer; open.remove(check)
+                    } catch (e: Exception) {
+                        checkCanceled(a)
+                        error = e; open.remove(check)
+                        if (check === first) failures.record("x_first_lookup", "X (Twitter)", e)
+                    }
+                }
+                spare?.let { if (first !in open || spent() > X_PREFERRED_MS) return it }
+                if (second == null && (open.isEmpty() || spent() > X_HEAD_START_MS)) {
+                    second = lookup("vxtwitter", ::vxTweet).also { open.add(it) }
+                } else if (open.isEmpty()) break
+            }
+            throw error
+        } finally { open.forEach(::stop) }
     }
 
     private fun publicJson(url: String, a: Active, timeoutMs: Int, headers: JSONObject = JSONObject().put("User-Agent", "Fetchy/1.0")): JSONObject {
@@ -1593,6 +1620,9 @@ class Engine(private val context: Context, private val cookies: CookieVault) {
         private const val ANALYSIS_LIMIT_MS = 90000L
         /** How long an Instagram video waits for its better formats before the embedded one is shown. */
         private const val INSTAGRAM_WAIT_MS = 2500L
+        private const val X_HEAD_START_MS = 800L
+        private const val X_PREFERRED_MS = 1800L
+        private const val X_LOOKUP_LIMIT_MS = 6000L
         private const val RANGE_BYTES = 4194304L
         private const val RANGE_CONNECTIONS = 4
     }
